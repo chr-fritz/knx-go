@@ -2,11 +2,11 @@ name: Check
 on:
   push:
     branches:
-      - master
+      - main
       - feature/*
   pull_request:
     branches:
-      - master
+      - main
   schedule:
     - cron: "0 8 * * *"
 concurrency:

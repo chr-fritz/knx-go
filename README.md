@@ -4,7 +4,7 @@
 
 ---
 
-[![Check](https://github.com/chr-fritz/knx-go/actions/workflows/check.yaml/badge.svg?branch=master)](https://github.com/chr-fritz/knx-go/actions/workflows/check.yaml)
+[![Check](https://github.com/chr-fritz/knx-go/actions/workflows/check.yaml/badge.svg?branch=main)](https://github.com/chr-fritz/knx-go/actions/workflows/check.yaml)
 [![GoDoc](https://godoc.org/github.com/chr-fritz/knx-go?status.svg)](https://godoc.org/github.com/chr-fritz/knx-go)
 
 # knx-go
