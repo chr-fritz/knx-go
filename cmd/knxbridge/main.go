@@ -67,9 +67,7 @@ func main() {
 		}
 
 		err = br.serve()
-		if err != nil {
-			logger.Printf("Server terminated with error: %v\n", err)
-		}
+		logger.Printf("Server terminated with error: %v\n", err)
 
 		br.close()
 
