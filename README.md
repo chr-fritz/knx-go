@@ -1,9 +1,3 @@
-**This repository is no longer maintained.**
-
-<!-- List forks? -->
-
----
-
 [![Check](https://github.com/chr-fritz/knx-go/actions/workflows/check.yaml/badge.svg?branch=main)](https://github.com/chr-fritz/knx-go/actions/workflows/check.yaml)
 [![GoDoc](https://godoc.org/github.com/chr-fritz/knx-go?status.svg)](https://godoc.org/github.com/chr-fritz/knx-go)
 
@@ -11,6 +5,11 @@
 
 This repository contains a collection of Go packages that provide the means to communicate with KNX
 networks.
+
+This is a maintained fork of [vapourismo/knx-go](https://github.com/vapourismo/knx-go), which is no
+longer maintained. To switch, replace the import path `github.com/vapourismo/knx-go` with
+`github.com/chr-fritz/knx-go`. Please report bugs and requests in the
+[issues of this repository](https://github.com/chr-fritz/knx-go/issues).
 
 ## Packages
 
@@ -26,7 +25,7 @@ networks.
 
 Simply run the following command.
 
-	$ go get -u github.com/chr-fritz/knx-go/...
+	$ go get github.com/chr-fritz/knx-go
 
 ## Examples
 
