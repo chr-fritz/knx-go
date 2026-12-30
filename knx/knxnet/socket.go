@@ -14,6 +14,9 @@ import (
 	"golang.org/x/net/ipv4"
 )
 
+// headerSize is the length of a KNXnet/IP header in bytes.
+const headerSize = 6
+
 // A Socket is a socket, duh.
 type Socket interface {
 	Send(payload ServicePackable) error
@@ -235,7 +238,7 @@ func serveTCPSocket(conn *net.TCPConn, addr *net.TCPAddr, inbound chan<- Service
 	connBuffer := bufio.NewReader(conn)
 
 	for {
-		header, err := connBuffer.Peek(6) // KNXnet/IP headers are 6 bytes long
+		header, err := connBuffer.Peek(headerSize)
 		if err != nil {
 			util.Log(conn, "Error during peeking header: %v", err)
 			return
@@ -247,6 +250,12 @@ func serveTCPSocket(conn *net.TCPConn, addr *net.TCPAddr, inbound chan<- Service
 		_, err = UnpackHeader(header, &serviceID, &totalLen)
 		if err != nil {
 			util.Log(conn, "Error during header inspection: %v", err)
+			return
+		}
+
+		// Without a valid length the start of the next frame is unknown.
+		if totalLen < headerSize {
+			util.Log(conn, "Invalid frame length: %d", totalLen)
 			return
 		}
 

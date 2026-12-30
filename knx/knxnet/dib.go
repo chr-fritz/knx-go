@@ -250,6 +250,10 @@ func (di *DescriptionBlock) Unpack(data []byte) (n uint, err error) {
 			return 0, err
 		}
 
+		if length < 2 || uint(length) > uint(len(data))-n {
+			return 0, errors.New("description block length is invalid")
+		}
+
 		switch ty {
 		case DescriptionTypeDeviceInfo:
 			_, err = di.DeviceHardware.Unpack(data[n : n+uint(length)])
@@ -271,7 +275,7 @@ func (di *DescriptionBlock) Unpack(data []byte) (n uint, err error) {
 
 			// known DIBs without data will be silently ignored.
 			if length > 2 {
-				_, err = u.Unpack(data[n+2 : n+uint(length)-2])
+				_, err = u.Unpack(data[n+2 : n+uint(length)])
 				if err != nil {
 					return 0, err
 				}

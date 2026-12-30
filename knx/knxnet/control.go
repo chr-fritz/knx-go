@@ -108,10 +108,13 @@ func (res *ConnRes) Pack(buffer []byte) {
 // Unpack parses the given service payload in order to initialize the structure.
 func (res *ConnRes) Unpack(data []byte) (n uint, err error) {
 	n, err = util.UnpackSome(data, &res.Channel, (*uint8)(&res.Status))
+	if err != nil {
+		return
+	}
 
 	if res.Status == 0 {
 		var m uint
-		m, err = res.Control.Unpack(data[2:])
+		m, err = res.Control.Unpack(data[n:])
 		n += m
 	}
 
