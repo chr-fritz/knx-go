@@ -19,7 +19,7 @@ func TestDPT_9001(t *testing.T) {
 		value := rand.Float32()
 
 		// Scale the random number to the given range
-		value *= 670760 - -273
+		value = float32(value * (670760 - -273))
 		value += -273
 
 		// Calculate the quantization error we expect
@@ -50,7 +50,7 @@ func TestDPT_9002(t *testing.T) {
 		value := rand.Float32()
 
 		// Scale the random number to the given range
-		value *= 670760 - -670760
+		value = float32(value * (670760 - -670760))
 		value += -670760
 
 		// Calculate the quantization error we expect
@@ -81,7 +81,7 @@ func TestDPT_9003(t *testing.T) {
 		value := rand.Float32()
 
 		// Scale the random number to the given range
-		value *= 670760 - -670760
+		value = float32(value * (670760 - -670760))
 		value += -670760
 
 		// Calculate the quantization error we expect
@@ -112,7 +112,7 @@ func TestDPT_9004(t *testing.T) {
 		value := rand.Float32()
 
 		// Scale the random number to the given range
-		value *= 670760
+		value = float32(value * 670760)
 
 		// Calculate the quantization error we expect
 		Q := get_float_quantization_error(value, 0.01, 2047)
@@ -142,7 +142,7 @@ func TestDPT_9005(t *testing.T) {
 		value := rand.Float32()
 
 		// Scale the random number to the given range
-		value *= 670760
+		value = float32(value * 670760)
 
 		// Calculate the quantization error we expect
 		Q := get_float_quantization_error(value, 0.01, 2047)
@@ -172,7 +172,7 @@ func TestDPT_9006(t *testing.T) {
 		value := rand.Float32()
 
 		// Scale the random number to the given range
-		value *= 670760
+		value = float32(value * 670760)
 
 		// Calculate the quantization error we expect
 		Q := get_float_quantization_error(value, 0.01, 2047)
@@ -202,7 +202,7 @@ func TestDPT_9007(t *testing.T) {
 		value := rand.Float32()
 
 		// Scale the random number to the given range
-		value *= 670760
+		value = float32(value * 670760)
 
 		// Calculate the quantization error we expect
 		Q := get_float_quantization_error(value, 0.01, 2047)
@@ -232,7 +232,7 @@ func TestDPT_9008(t *testing.T) {
 		value := rand.Float32()
 
 		// Scale the random number to the given range
-		value *= 670760
+		value = float32(value * 670760)
 
 		// Calculate the quantization error we expect
 		Q := get_float_quantization_error(value, 0.01, 2047)
@@ -262,7 +262,7 @@ func TestDPT_9010(t *testing.T) {
 		value := rand.Float32()
 
 		// Scale the random number to the given range
-		value *= 670760 - -670760
+		value = float32(value * (670760 - -670760))
 		value += -670760
 
 		// Calculate the quantization error we expect
@@ -293,7 +293,7 @@ func TestDPT_9011(t *testing.T) {
 		value := rand.Float32()
 
 		// Scale the random number to the given range
-		value *= 670760 - -670760
+		value = float32(value * (670760 - -670760))
 		value += -670760
 
 		// Calculate the quantization error we expect
@@ -324,7 +324,7 @@ func TestDPT_9020(t *testing.T) {
 		value := rand.Float32()
 
 		// Scale the random number to the given range
-		value *= 670760 - -670760
+		value = float32(value * (670760 - -670760))
 		value += -670760
 
 		// Calculate the quantization error we expect
@@ -355,7 +355,7 @@ func TestDPT_9021(t *testing.T) {
 		value := rand.Float32()
 
 		// Scale the random number to the given range
-		value *= 670760 - -670760
+		value = float32(value * (670760 - -670760))
 		value += -670760
 
 		// Calculate the quantization error we expect
@@ -386,7 +386,7 @@ func TestDPT_9022(t *testing.T) {
 		value := rand.Float32()
 
 		// Scale the random number to the given range
-		value *= 670760 - -670760
+		value = float32(value * (670760 - -670760))
 		value += -670760
 
 		// Calculate the quantization error we expect
@@ -417,7 +417,7 @@ func TestDPT_9023(t *testing.T) {
 		value := rand.Float32()
 
 		// Scale the random number to the given range
-		value *= 670760 - -670760
+		value = float32(value * (670760 - -670760))
 		value += -670760
 
 		// Calculate the quantization error we expect
@@ -448,7 +448,7 @@ func TestDPT_9024(t *testing.T) {
 		value := rand.Float32()
 
 		// Scale the random number to the given range
-		value *= 670760 - -670760
+		value = float32(value * (670760 - -670760))
 		value += -670760
 
 		// Calculate the quantization error we expect
@@ -479,7 +479,7 @@ func TestDPT_9025(t *testing.T) {
 		value := rand.Float32()
 
 		// Scale the random number to the given range
-		value *= 670760 - -670760
+		value = float32(value * (670760 - -670760))
 		value += -670760
 
 		// Calculate the quantization error we expect
@@ -510,7 +510,7 @@ func TestDPT_9026(t *testing.T) {
 		value := rand.Float32()
 
 		// Scale the random number to the given range
-		value *= 670760 - -670760
+		value = float32(value * (670760 - -670760))
 		value += -670760
 
 		// Calculate the quantization error we expect
@@ -541,7 +541,7 @@ func TestDPT_9027(t *testing.T) {
 		value := rand.Float32()
 
 		// Scale the random number to the given range
-		value *= 670760 - -459.6
+		value = float32(value * (670760 - -459.6))
 		value += -459.6
 
 		// Calculate the quantization error we expect
@@ -572,7 +572,7 @@ func TestDPT_9028(t *testing.T) {
 		value := rand.Float32()
 
 		// Scale the random number to the given range
-		value *= 670760
+		value = float32(value * 670760)
 
 		// Calculate the quantization error we expect
 		Q := get_float_quantization_error(value, 0.01, 2047)
@@ -602,7 +602,7 @@ func TestDPT_9029(t *testing.T) {
 		value := rand.Float32()
 
 		// Scale the random number to the given range
-		value *= 670760
+		value = float32(value * 670760)
 
 		// Calculate the quantization error we expect
 		Q := get_float_quantization_error(value, 0.01, 2047)
