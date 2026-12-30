@@ -83,3 +83,12 @@ func TestDPT_28001(t *testing.T) {
 		t.Errorf("Lost or gained something [%s] => [%s]", src, dst)
 	}
 }
+
+func TestDPT_28001_Unpack_tooShort(t *testing.T) {
+	for _, data := range [][]byte{nil, {}, {0x01}} {
+		var dst DPT_28001
+		if err := dst.Unpack(data); err != ErrInvalidLength {
+			t.Errorf("Unpack(%v) = %v, expected ErrInvalidLength", data, err)
+		}
+	}
+}
