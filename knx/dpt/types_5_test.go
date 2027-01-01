@@ -121,9 +121,10 @@ func TestDPT_5_CounterTypes(t *testing.T) {
 }
 
 func TestDPT_5006_Unpack_Reserved(t *testing.T) {
-	d := produceDatapoint(t, "5.006")
+	d := datapointOf(t, "5.006", uint8(127))
 
 	assert.Error(t, d.Unpack([]byte{0, 0xFF}))
+	assert.Equal(t, uint8(127), datapointNumber(d, reflect.TypeFor[uint8]()))
 }
 
 func TestDPT_5006_Pack_LimitsToRange(t *testing.T) {

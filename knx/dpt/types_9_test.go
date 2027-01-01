@@ -713,9 +713,10 @@ func TestDPT_9_FlowAndConcentrationTypes_Unpack_OutOfRange(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(fmt.Sprintf("%s % X", tt.name, tt.data), func(t *testing.T) {
-			d := produceDatapoint(t, tt.name)
+			d := datapointOf(t, tt.name, float32(120))
 
 			assert.Error(t, d.Unpack(tt.data))
+			assert.Equal(t, float32(120), datapointNumber(d, reflect.TypeFor[float32]()))
 		})
 	}
 }
