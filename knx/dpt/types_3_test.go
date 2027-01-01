@@ -107,3 +107,18 @@ func TestDPT_3_SignedStepTypes_Pack_LimitsToRange(t *testing.T) {
 		}
 	}
 }
+
+func TestDPT_3_SignedStepTypes_String_Minimum(t *testing.T) {
+	tests := []struct {
+		name string
+		want string
+	}{
+		{"3.007", "Decrease 128"},
+		{"3.008", "Up 128"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, datapointOf(t, tt.name, int8(-128)).String())
+		})
+	}
+}
