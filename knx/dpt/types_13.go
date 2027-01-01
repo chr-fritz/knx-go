@@ -196,3 +196,41 @@ func (d DPT_13100) Unit() string {
 func (d DPT_13100) String() string {
 	return fmt.Sprintf("%d s", int32(d))
 }
+
+// DPT_131200 represents DPT 13.1200 / delta volume liquid (l).
+type DPT_131200 int32
+
+func (d DPT_131200) Pack() []byte {
+	return packV32(int32(d))
+}
+
+func (d *DPT_131200) Unpack(data []byte) error {
+	return unpackV32(data, (*int32)(d))
+}
+
+func (d DPT_131200) Unit() string {
+	return "l"
+}
+
+func (d DPT_131200) String() string {
+	return fmt.Sprintf("%d l", int32(d))
+}
+
+// DPT_131201 represents DPT 13.1201 / delta volume (m³).
+type DPT_131201 int32
+
+func (d DPT_131201) Pack() []byte {
+	return packV32(int32(d))
+}
+
+func (d *DPT_131201) Unpack(data []byte) error {
+	return unpackV32(data, (*int32)(d))
+}
+
+func (d DPT_131201) Unit() string {
+	return "m³"
+}
+
+func (d DPT_131201) String() string {
+	return fmt.Sprintf("%d m³", int32(d))
+}

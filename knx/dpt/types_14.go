@@ -2167,6 +2167,25 @@ func (d DPT_14079) String() string {
 	return fmt.Sprintf("%.2f J", float32(d))
 }
 
+// DPT_14080 represents DPT 14.080 / Value_ApparentPower
+type DPT_14080 float32
+
+func (d DPT_14080) Pack() []byte {
+	return packF32(float32(d))
+}
+
+func (d *DPT_14080) Unpack(data []byte) error {
+	return unpackF32(data, (*float32)(d))
+}
+
+func (d DPT_14080) Unit() string {
+	return "VA"
+}
+
+func (d DPT_14080) String() string {
+	return fmt.Sprintf("%.2f VA", float32(d))
+}
+
 // DPT_141200 represents DPT 14.1200 / Volume_Flux_Meter
 type DPT_141200 float32
 
@@ -2192,4 +2211,24 @@ func (d DPT_141200) Unit() string {
 
 func (d DPT_141200) String() string {
 	return fmt.Sprintf("%.2f m³/h", float32(d))
+}
+
+// DPT_141201 represents DPT 14.1201 / Volume_Flux_ls
+type DPT_141201 float32
+
+func (d DPT_141201) Pack() []byte {
+	return packF32(float32(d))
+}
+
+func (d *DPT_141201) Unpack(data []byte) error {
+	return unpackF32(data, (*float32)(d))
+}
+
+func (d DPT_141201) Unit() string {
+	// The KNX master data says 1/ls, which is no unit of a volume flow.
+	return "l/s"
+}
+
+func (d DPT_141201) String() string {
+	return fmt.Sprintf("%.2f l/s", float32(d))
 }

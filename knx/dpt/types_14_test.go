@@ -5,6 +5,7 @@ import (
 
 	"math"
 	"math/rand"
+	"reflect"
 )
 
 func getRandValue() (float32, float32) {
@@ -1935,5 +1936,35 @@ func TestDPT_14079(t *testing.T) {
 		if abs(float32(dst)-value) > (Q + epsilon) {
 			t.Errorf("Value \"%s\" after pack/unpack above quantization noise! Original value was \"%v\", noise is \"%f\"", dst, value, Q)
 		}
+	}
+}
+
+func TestDPT_14_ApparentPowerAndVolumeFlux(t *testing.T) {
+	tests := []datapointSpec{
+		{
+			name: "14.080",
+			kind: reflect.Float32,
+			unit: "VA",
+			examples: []datapointExample{
+				{float32(-1234.5625), []byte{0, 0xC4, 0x9A, 0x52, 0x00}, "-1234.56 VA"},
+				{float32(-0.5), []byte{0, 0xBF, 0x00, 0x00, 0x00}, "-0.50 VA"},
+				{float32(0), []byte{0, 0x00, 0x00, 0x00, 0x00}, "0.00 VA"},
+				{float32(1234.5625), []byte{0, 0x44, 0x9A, 0x52, 0x00}, "1234.56 VA"},
+			},
+		},
+		{
+			name: "14.1201",
+			kind: reflect.Float32,
+			unit: "l/s",
+			examples: []datapointExample{
+				{float32(-1234.5625), []byte{0, 0xC4, 0x9A, 0x52, 0x00}, "-1234.56 l/s"},
+				{float32(-0.5), []byte{0, 0xBF, 0x00, 0x00, 0x00}, "-0.50 l/s"},
+				{float32(0), []byte{0, 0x00, 0x00, 0x00, 0x00}, "0.00 l/s"},
+				{float32(1234.5625), []byte{0, 0x44, 0x9A, 0x52, 0x00}, "1234.56 l/s"},
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, tt.check)
 	}
 }

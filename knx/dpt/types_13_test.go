@@ -8,6 +8,7 @@ import (
 
 	"math"
 	"math/rand"
+	"reflect"
 )
 
 // Test DPT 13.001 (counter value (pulses))
@@ -497,5 +498,37 @@ func TestDPT_13100(t *testing.T) {
 		if int32(dst) != value {
 			t.Errorf("Wrong value \"%s\" after pack/unpack! Original value was \"%v\".", dst, value)
 		}
+	}
+}
+
+func TestDPT_13_VolumeTypes(t *testing.T) {
+	tests := []datapointSpec{
+		{
+			name: "13.1200",
+			kind: reflect.Int32,
+			unit: "l",
+			examples: []datapointExample{
+				{int32(-2147483648), []byte{0, 0x80, 0x00, 0x00, 0x00}, "-2147483648 l"},
+				{int32(-305419897), []byte{0, 0xED, 0xCB, 0xA9, 0x87}, "-305419897 l"},
+				{int32(0), []byte{0, 0x00, 0x00, 0x00, 0x00}, "0 l"},
+				{int32(305419896), []byte{0, 0x12, 0x34, 0x56, 0x78}, "305419896 l"},
+				{int32(2147483647), []byte{0, 0x7F, 0xFF, 0xFF, 0xFF}, "2147483647 l"},
+			},
+		},
+		{
+			name: "13.1201",
+			kind: reflect.Int32,
+			unit: "m³",
+			examples: []datapointExample{
+				{int32(-2147483648), []byte{0, 0x80, 0x00, 0x00, 0x00}, "-2147483648 m³"},
+				{int32(-305419897), []byte{0, 0xED, 0xCB, 0xA9, 0x87}, "-305419897 m³"},
+				{int32(0), []byte{0, 0x00, 0x00, 0x00, 0x00}, "0 m³"},
+				{int32(305419896), []byte{0, 0x12, 0x34, 0x56, 0x78}, "305419896 m³"},
+				{int32(2147483647), []byte{0, 0x7F, 0xFF, 0xFF, 0xFF}, "2147483647 m³"},
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, tt.check)
 	}
 }
