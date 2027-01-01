@@ -62,6 +62,7 @@ type Router struct {
 	sendMu        sync.Mutex
 	retainer      *list.List
 	postSendPause time.Duration
+	pause         sendPause
 }
 
 // sendMultiple sends each message from the slice. Doesn't matter if one fails, all will be tried.
@@ -159,7 +160,60 @@ func (queue *inboundQueue) endLoss() {
 	queue.dropped = 0
 }
 
-const maxWaitTime = 50 * time.Millisecond
+// A sendPause holds back the senders without blocking the worker of the router, which has to keep
+// receiving. Its zero value is no pause.
+type sendPause struct {
+	mu     sync.Mutex
+	end    time.Time
+	closed chan struct{}
+}
+
+// extend never shortens the pause, because each device that requested one needs its full time.
+func (pause *sendPause) extend(duration time.Duration) {
+	end := time.Now().Add(duration)
+
+	pause.mu.Lock()
+	defer pause.mu.Unlock()
+
+	if end.After(pause.end) {
+		pause.end = end
+	}
+}
+
+func (pause *sendPause) remaining() time.Duration {
+	pause.mu.Lock()
+	defer pause.mu.Unlock()
+
+	return time.Until(pause.end)
+}
+
+// wait returns an error if the pause is aborted. It checks the end again after each wait, because
+// the pause may have been extended in the meantime.
+func (pause *sendPause) wait() error {
+	for remaining := pause.remaining(); remaining > 0; remaining = pause.remaining() {
+		select {
+		case <-time.After(remaining):
+		case <-pause.aborted():
+			return net.ErrClosed
+		}
+	}
+	return nil
+}
+
+// abort must be called only once.
+func (pause *sendPause) abort() {
+	close(pause.aborted())
+}
+
+func (pause *sendPause) aborted() chan struct{} {
+	pause.mu.Lock()
+	defer pause.mu.Unlock()
+
+	if pause.closed == nil {
+		pause.closed = make(chan struct{})
+	}
+	return pause.closed
+}
 
 // serve listens for incoming routing-related packets.
 func (router *Router) serve() {
@@ -168,6 +222,7 @@ func (router *Router) serve() {
 	defer logger.Debug("router worker exited")
 
 	defer close(router.inbound)
+	defer router.pause.abort()
 
 	queue := inboundQueue{out: router.inbound, logger: logger}
 	defer queue.endLoss()
@@ -191,18 +246,14 @@ func (router *Router) serve() {
 			}
 
 			// Inhibit sending for the given time.
-			router.sendMu.Lock()
-
 			waitTime := msg.WaitTime + trandom
-			if waitTime > maxWaitTime {
-				waitTime = maxWaitTime
-			}
-
-			time.AfterFunc(waitTime, router.sendMu.Unlock)
+			router.pause.extend(waitTime)
+			logger.Debug("sending paused", "duration", waitTime)
 
 		case *knxnet.RoutingLost:
-			// Resend the last msg.Count messages.
-			router.resendLost(msg.Count)
+			// Resend the last msg.Count messages. A Send that waits for the end of a pause holds the
+			// lock that this needs.
+			go router.resendLost(msg.Count)
 		}
 	}
 }
@@ -236,29 +287,28 @@ func NewRouter(multicastAddress string, config RouterConfig) (*Router, error) {
 	return r, nil
 }
 
-// Send transmits a packet.
-func (router *Router) Send(data cemi.Message) (err error) {
+// Send transmits a packet. It first waits for the end of the pause after the previous packet and of
+// each pause that a busy KNXnet/IP router has requested, which can be up to 65.535 s long plus a
+// random addition of up to 50 ms. It returns an error if the underlying Socket closes its inbound
+// channel in the meantime.
+func (router *Router) Send(data cemi.Message) error {
 	if data == nil {
 		return errors.New("nil-pointers are not sendable")
 	}
 
-	// We lock this before doing any sending so the server goroutine can adjust the flow control.
+	// Held during the pause too, so that only one sender goes on when it ends.
 	router.sendMu.Lock()
+	defer router.sendMu.Unlock()
 
-	defer func() {
-		// This is called as a goroutine in order to not block the return of Send.
-		go func() {
-			if err == nil && router.postSendPause > 0 {
-				time.Sleep(router.postSendPause)
-			}
+	if err := router.pause.wait(); err != nil {
+		return err
+	}
 
-			router.sendMu.Unlock()
-		}()
-	}()
-
-	err = router.sock.Send(&knxnet.RoutingInd{Payload: data})
+	err := router.sock.Send(&knxnet.RoutingInd{Payload: data})
 
 	if err == nil {
+		router.pause.extend(router.postSendPause)
+
 		// Store this for potential resending.
 		// TODO: Ensure that the retained value is independent from the parameter, i.e. not modified
 		//       when the user changes a member of data.
