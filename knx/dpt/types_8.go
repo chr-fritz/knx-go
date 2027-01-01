@@ -5,6 +5,7 @@ package dpt
 
 import (
 	"fmt"
+	"math"
 )
 
 // DPT_8001 represents DPT 8.001 / Counter.
@@ -45,11 +46,16 @@ func (d DPT_8002) String() string {
 	return fmt.Sprintf("%d ms", int16(d))
 }
 
+// packStepsV16 encodes a value as the nearest number of steps.
+func packStepsV16(value float32, stepsPerUnit float64) []byte {
+	return packV16(int16(math.Round(float64(value) * stepsPerUnit)))
+}
+
 // DPT_8003 represents DPT 8.003 / delta time in seconds, in steps of 10 ms (range -327.68 s ... 327.67 s)
 type DPT_8003 float32
 
 func (d DPT_8003) Pack() []byte {
-	return packV16(int16(d * 100))
+	return packStepsV16(float32(d), 100)
 }
 
 func (d *DPT_8003) Unpack(data []byte) error {
@@ -76,7 +82,7 @@ func (d DPT_8003) String() string {
 type DPT_8004 float32
 
 func (d DPT_8004) Pack() []byte {
-	return packV16(int16(d * 10))
+	return packStepsV16(float32(d), 10)
 }
 
 func (d *DPT_8004) Unpack(data []byte) error {
@@ -160,7 +166,7 @@ func (d DPT_8007) String() string {
 type DPT_8010 float32
 
 func (d DPT_8010) Pack() []byte {
-	return packV16(int16(d * 100))
+	return packStepsV16(float32(d), 100)
 }
 
 func (d *DPT_8010) Unpack(data []byte) error {
