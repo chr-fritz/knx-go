@@ -101,7 +101,12 @@ var dptTypes = map[string]Datapoint{
 	"11.001": new(DPT_11001),
 
 	// 12.xxx
-	"12.001": new(DPT_12001),
+	"12.001":  new(DPT_12001),
+	"12.100":  new(DPT_12100),
+	"12.101":  new(DPT_12101),
+	"12.102":  new(DPT_12102),
+	"12.1200": new(DPT_121200),
+	"12.1201": new(DPT_121201),
 
 	// 13.xxx
 	"13.001": new(DPT_13001),
