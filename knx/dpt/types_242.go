@@ -1,9 +1,6 @@
 package dpt
 
-import (
-	"errors"
-	"fmt"
-)
+import "fmt"
 
 // DPT_242600 represents DPT 242.600 (DPT_Colour_xyY)
 // Colour xyY - x: 0-1 (= 0 - 65535) y: 0-1 (= 0 - 65535)
@@ -35,7 +32,7 @@ func (d *DPT_242600) Unpack(data []byte) error {
 	err := unpackB2(data[6], &brightnessValid, &colorValid)
 
 	if err != nil {
-		return errors.New("unpackB2: " + err.Error())
+		return fmt.Errorf("unpackB2: %w", err)
 	}
 
 	var x, y uint16
@@ -46,7 +43,7 @@ func (d *DPT_242600) Unpack(data []byte) error {
 	err = unpackU16(xData, &x)
 
 	if err != nil {
-		return errors.New("unpackU16 x: " + err.Error())
+		return fmt.Errorf("unpackU16 x: %w", err)
 	}
 
 	yData := []byte{0}
@@ -55,7 +52,7 @@ func (d *DPT_242600) Unpack(data []byte) error {
 	err = unpackU16(yData, &y)
 
 	if err != nil {
-		return errors.New("unpackU16 y: " + err.Error())
+		return fmt.Errorf("unpackU16 y: %w", err)
 
 	}
 

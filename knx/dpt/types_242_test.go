@@ -90,3 +90,9 @@ func TestDPT_242600_Unpack_InvalidLength(t *testing.T) {
 		})
 	}
 }
+
+func TestDPT_242600_Unpack_KeepsCauseOfError(t *testing.T) {
+	var got DPT_242600
+	err := got.Unpack([]byte{0, 0x12, 0x34, 0x56, 0x78, 0x9A, 0xFF})
+	assert.ErrorIs(t, err, ErrBadReservedBits)
+}
