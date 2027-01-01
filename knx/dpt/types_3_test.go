@@ -79,10 +79,11 @@ func TestDPT_3_SignedStepTypes_Unpack_BreakWithDirection(t *testing.T) {
 func TestDPT_3_SignedStepTypes_Unpack_ReservedBits(t *testing.T) {
 	for _, name := range []string{"3.007", "3.008"} {
 		t.Run(name, func(t *testing.T) {
-			d := produceDatapoint(t, name)
-
 			for raw := 0x10; raw <= 0xFF; raw++ {
+				d := datapointOf(t, name, int8(5))
+
 				assert.ErrorIs(t, d.Unpack([]byte{byte(raw)}), ErrBadReservedBits, "payload %02X", raw)
+				assert.Equal(t, int8(5), datapointNumber(d, reflect.TypeFor[int8]()), "payload %02X", raw)
 			}
 		})
 	}

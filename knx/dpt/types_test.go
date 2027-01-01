@@ -74,15 +74,19 @@ func (s datapointSpec) check(t *testing.T) {
 func (s datapointSpec) checkInvalidLengths(t *testing.T) {
 	t.Helper()
 
-	validLength := len(s.examples[0].data)
+	preset := s.examples[len(s.examples)-1]
+	assert.NotZero(t, preset.value, "a zeroed value must differ from the preset")
+
+	validLength := len(preset.data)
 	for length := range validLength + 2 {
 		if length == validLength {
 			continue
 		}
 		t.Run(fmt.Sprintf("%d bytes", length), func(t *testing.T) {
-			d := produceDatapoint(t, s.name)
+			d := datapointOf(t, s.name, preset.value)
 
 			assert.ErrorIs(t, d.Unpack(make([]byte, length)), ErrInvalidLength)
+			assert.Equal(t, preset.value, datapointNumber(d, reflect.TypeOf(preset.value)))
 		})
 	}
 }
