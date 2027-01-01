@@ -1,6 +1,7 @@
 package dpt
 
 import (
+	"bytes"
 	"math"
 	"math/rand"
 	"reflect"
@@ -67,6 +68,100 @@ func TestDPT_5003(t *testing.T) {
 			t.Errorf("Value \"%s\" after pack/unpack above quantization noise! Original value was \"%v\", noise is \"%f\"", dst, value, Q)
 		}
 	}
+}
+
+func checkPackU8(t *testing.T, name string, tests []packedValue) {
+	t.Helper()
+
+	for _, tt := range tests {
+		want := []byte{0, byte(tt.raw)}
+		if got := datapointOf(t, name, tt.value).Pack(); !bytes.Equal(got, want) {
+			t.Errorf("Pack() of DPT %s with %v = %v, want %v", name, tt.value, got, want)
+		}
+	}
+}
+
+func checkEveryRawU8(t *testing.T, name string, maximum float32) {
+	t.Helper()
+
+	for raw := range 256 {
+		data := []byte{0, byte(raw)}
+
+		d := produceDatapoint(t, name)
+		if err := d.Unpack(data); err != nil {
+			t.Fatalf("Unpack(%v) = %v", data, err)
+		}
+
+		got := datapointNumber(d, reflect.TypeFor[float32]()).(float32)
+		want := float32(raw) * maximum / 255
+		if abs(got-want) > epsilon {
+			t.Fatalf("Unpack(%v) gives %v, want %v", data, got, want)
+		}
+		if got := d.Pack(); !bytes.Equal(got, data) {
+			t.Fatalf("Pack() after Unpack(%v) = %v, value %s", data, got, d)
+		}
+	}
+}
+
+func TestDPT_5001_EveryRawValue(t *testing.T) {
+	checkEveryRawU8(t, "5.001", 100)
+}
+
+func TestDPT_5001_Pack(t *testing.T) {
+	checkPackU8(t, "5.001", []packedValue{
+		{0.19, 0},
+		{0.2, 1},
+		{49.9, 127},
+		{50.1, 128},
+		{99.7, 254},
+		{99.9, 255},
+	})
+}
+
+func TestDPT_5001_Pack_LimitsToRange(t *testing.T) {
+	checkPackU8(t, "5.001", []packedValue{
+		{float32(math.Inf(-1)), 0},
+		{-1, 0},
+		{0, 0},
+		{100, 255},
+		{101, 255},
+		{float32(math.Inf(1)), 255},
+	})
+}
+
+func TestDPT_5001_Pack_NaN(t *testing.T) {
+	checkPackU8(t, "5.001", []packedValue{{float32(math.NaN()), 0}})
+}
+
+func TestDPT_5003_EveryRawValue(t *testing.T) {
+	checkEveryRawU8(t, "5.003", 360)
+}
+
+func TestDPT_5003_Pack(t *testing.T) {
+	checkPackU8(t, "5.003", []packedValue{
+		{0.7, 0},
+		{0.71, 1},
+		{1, 1},
+		{179.9, 127},
+		{180.1, 128},
+		{359.2, 254},
+		{359.5, 255},
+	})
+}
+
+func TestDPT_5003_Pack_LimitsToRange(t *testing.T) {
+	checkPackU8(t, "5.003", []packedValue{
+		{float32(math.Inf(-1)), 0},
+		{-1, 0},
+		{0, 0},
+		{360, 255},
+		{361, 255},
+		{float32(math.Inf(1)), 255},
+	})
+}
+
+func TestDPT_5003_Pack_NaN(t *testing.T) {
+	checkPackU8(t, "5.003", []packedValue{{float32(math.NaN()), 0}})
 }
 
 func TestDPT_5005(t *testing.T) {

@@ -1,18 +1,27 @@
 package dpt
 
-import "fmt"
+import (
+	"fmt"
+	"math"
+)
+
+// packScaledU8 encodes a value as the nearest of the 255 steps between 0 and highest,
+// limited to that range.
+func packScaledU8(value float32, highest float64) []byte {
+	steps := math.Round(float64(value) * 255 / highest)
+	// NaN passes through min and max, and its conversion to an integer depends on the platform.
+	if math.IsNaN(steps) {
+		return packU8(0)
+	}
+
+	return packU8(uint8(min(max(steps, 0), 255)))
+}
 
 // DPT_5001 represents DPT 5.001 / Scaling.
 type DPT_5001 float32
 
 func (d DPT_5001) Pack() []byte {
-	if d <= 0 {
-		return packU8(0)
-	} else if d >= 100 {
-		return packU8(255)
-	} else {
-		return packU8(uint8(d * 2.55))
-	}
+	return packScaledU8(float32(d), 100)
 }
 
 func (d *DPT_5001) Unpack(data []byte) error {
@@ -38,13 +47,7 @@ func (d DPT_5001) String() string {
 type DPT_5003 float32
 
 func (d DPT_5003) Pack() []byte {
-	if d <= 0 {
-		return packU8(0)
-	} else if d >= 360 {
-		return packU8(255)
-	} else {
-		return packU8(uint8(d * 255 / 360))
-	}
+	return packScaledU8(float32(d), 360)
 }
 
 func (d *DPT_5003) Unpack(data []byte) error {
