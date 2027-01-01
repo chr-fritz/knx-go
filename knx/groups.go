@@ -4,9 +4,12 @@
 package knx
 
 import (
+	"log/slog"
+
 	"github.com/chr-fritz/knx-go/knx/cemi"
-	"github.com/chr-fritz/knx-go/knx/util"
 )
+
+var discardLogger = slog.New(slog.DiscardHandler)
 
 // GroupCommand determines the meaning of a group event.
 type GroupCommand uint8
@@ -49,15 +52,15 @@ type GroupClient interface {
 }
 
 // serveGroupInbound serves a group communication.
-func serveGroupInbound(inbound <-chan cemi.Message, outbound chan<- GroupEvent) {
-	util.Log(inbound, "Started worker")
-	defer util.Log(inbound, "Worker exited")
+func serveGroupInbound(inbound <-chan cemi.Message, outbound chan<- GroupEvent, logger *slog.Logger) {
+	logger.Debug("group worker started")
+	defer logger.Debug("group worker exited")
 
 	for msg := range inbound {
 		if ind, ok := msg.(*cemi.LDataInd); ok {
 			// Filter indications that do not target group addresses.
 			if !ind.Control2.IsGroupAddr() {
-				util.Log(inbound, "Received L_Data.ind does not target a group address")
+				logger.Debug("indication without group address ignored")
 				continue
 			}
 
@@ -69,10 +72,10 @@ func serveGroupInbound(inbound <-chan cemi.Message, outbound chan<- GroupEvent) 
 					Data:        app.Data,
 				}
 			} else {
-				util.Log(inbound, "Received L_Data.ind frame does not contain application data")
+				logger.Debug("indication without group command ignored")
 			}
 		} else {
-			util.Log(inbound, "Received frame is not a L_Data.ind frame")
+			logger.Debug("message other than an indication ignored")
 		}
 	}
 

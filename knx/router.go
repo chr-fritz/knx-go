@@ -4,8 +4,10 @@
 package knx
 
 import (
+	"cmp"
 	"container/list"
 	"errors"
+	"log/slog"
 	"math/rand"
 	"net"
 	"sync"
@@ -13,7 +15,6 @@ import (
 
 	"github.com/chr-fritz/knx-go/knx/cemi"
 	"github.com/chr-fritz/knx-go/knx/knxnet"
-	"github.com/chr-fritz/knx-go/knx/util"
 )
 
 // A RouterConfig determines certain properties of a Router.
@@ -30,6 +31,9 @@ type RouterConfig struct {
 	// According to the specification, we may choose to always pause for 20 ms // after transmitting,
 	// bu we should always pause for at least 5 ms on a multicast address.
 	PostSendPauseDuration time.Duration
+	// Logger receives the messages of the router, nil logs nothing. A lost connection is logged as
+	// a warning.
+	Logger *slog.Logger
 }
 
 // DefaultRouterConfig is a good default configuration for a Router client.
@@ -108,8 +112,9 @@ const maxWaitTime = 50 * time.Millisecond
 
 // serve listens for incoming routing-related packets.
 func (router *Router) serve() {
-	util.Log(router, "Started worker")
-	defer util.Log(router, "Worker exited")
+	logger := cmp.Or(router.config.Logger, discardLogger)
+	logger.Debug("router worker started")
+	defer logger.Debug("router worker exited")
 
 	defer close(router.inbound)
 
@@ -148,8 +153,14 @@ func (router *Router) serve() {
 // zero-initialized value as parameter config, the default values will be set up.
 func NewRouter(multicastAddress string, config RouterConfig) (*Router, error) {
 	config = checkRouterConfig(config)
+	config.Logger = cmp.Or(config.Logger, discardLogger).With("multicastAddress", multicastAddress)
 
-	sock, err := knxnet.ListenRouterOnInterface(config.Interface, multicastAddress, config.MulticastLoopbackEnabled)
+	sock, err := knxnet.ListenRouterOnInterface(
+		config.Interface,
+		multicastAddress,
+		config.MulticastLoopbackEnabled,
+		knxnet.WithLogger(config.Logger),
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -227,7 +238,7 @@ func NewGroupRouter(multicastAddress string, config RouterConfig) (gr GroupRoute
 
 	if err == nil {
 		gr.inbound = make(chan GroupEvent)
-		go serveGroupInbound(gr.Router.Inbound(), gr.inbound)
+		go serveGroupInbound(gr.Router.Inbound(), gr.inbound, gr.config.Logger)
 	}
 
 	return

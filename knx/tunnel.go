@@ -4,14 +4,16 @@
 package knx
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/chr-fritz/knx-go/knx/cemi"
 	"github.com/chr-fritz/knx-go/knx/knxnet"
-	"github.com/chr-fritz/knx-go/knx/util"
 )
 
 // TunnelConfig allows you to configure the tunnel client's behavior.
@@ -30,6 +32,10 @@ type TunnelConfig struct {
 
 	// UseTCP configures whether to connect to the gateway using TCP.
 	UseTCP bool
+
+	// Logger receives the messages of the tunnel, nil logs nothing. A lost connection is logged as
+	// a warning.
+	Logger *slog.Logger
 }
 
 // DefaultTunnelConfig is a good default configuration for a Tunnel client.
@@ -82,9 +88,16 @@ type Tunnel struct {
 	inbound chan cemi.Message
 
 	// Goroutine controller
-	done chan struct{}
-	once sync.Once
-	wait sync.WaitGroup
+	done    chan struct{}
+	closing atomic.Bool
+	once    sync.Once
+	wait    sync.WaitGroup
+}
+
+// logger returns the logger with the current channel. Only the server goroutine may call it, because
+// a reconnect changes the channel.
+func (conn *Tunnel) logger() *slog.Logger {
+	return cmp.Or(conn.config.Logger, discardLogger).With("channel", conn.channel)
 }
 
 func (conn *Tunnel) hostInfo() (knxnet.HostInfo, error) {
@@ -311,21 +324,18 @@ func (conn *Tunnel) requestTunnel(data cemi.Message) error {
 // performHeartbeat uses requestConnState to determine if the gateway is still alive.
 func (conn *Tunnel) performHeartbeat(
 	heartbeat <-chan knxnet.ErrCode,
-	timeout chan<- struct{},
+	timeout chan<- error,
 ) {
 	// Request the connction state.
 	state, err := conn.requestConnState(heartbeat)
-	if err != nil || state != knxnet.NoError {
-		if err != nil {
-			util.Log(conn, "Error while requesting connection state: %v", err)
-		} else {
-			util.Log(conn, "Bad connection state: %v", state)
-		}
-
+	if err == nil && state != knxnet.NoError {
+		err = state
+	}
+	if err != nil {
 		// Write to timeout as an indication that the heartbeat has failed.
 		select {
 		case <-conn.done:
-		case timeout <- struct{}{}:
+		case timeout <- err:
 		}
 	}
 }
@@ -463,6 +473,7 @@ var (
 	errHeartbeatFailed = errors.New("heartbeat did not succeed")
 	errInboundClosed   = errors.New("socket's inbound channel is closed")
 	errDisconnected    = errors.New("gateway terminated the connection")
+	errUnrequestedDisc = errors.New("gateway sent a disconnect response without a request")
 )
 
 // process incoming packets.
@@ -470,7 +481,8 @@ func (conn *Tunnel) process() error {
 	heartbeat := make(chan knxnet.ErrCode)
 	defer close(heartbeat)
 
-	timeout := make(chan struct{})
+	timeout := make(chan error)
+	logger := conn.logger()
 
 	var seqNumber uint8
 
@@ -484,7 +496,10 @@ func (conn *Tunnel) process() error {
 			return nil
 
 		// Heartbeat worker signals a result.
-		case <-timeout:
+		case err := <-timeout:
+			if !conn.closing.Load() {
+				logger.Warn("heartbeat failed", "reason", err)
+			}
 			return errHeartbeatFailed
 
 		// Heartbeat check is due.
@@ -505,35 +520,32 @@ func (conn *Tunnel) process() error {
 					return errDisconnected
 				}
 
-				util.Log(conn, "Error while handling disconnect request %v: %v", msg, err)
+				logger.Warn("cannot handle disconnect request", "reason", err)
 
 			case *knxnet.DiscRes:
 				err := conn.handleDiscRes(msg)
 				if err == nil {
-					return nil
+					return errUnrequestedDisc
 				}
 
-				util.Log(conn, "Error while handling disconnect response %v: %v", msg, err)
+				logger.Warn("cannot handle disconnect response", "reason", err)
 
 			case *knxnet.TunnelReq:
 				err := conn.handleTunnelReq(msg, &seqNumber)
 				if err != nil {
-					util.Log(conn, "Error while handling tunnel request %v: %v", msg, err)
+					logger.Warn("cannot handle tunnel request", "sequence", msg.SeqNumber, "reason", err)
 				}
 
 			case *knxnet.TunnelRes:
 				err := conn.handleTunnelRes(msg)
 				if err != nil {
-					util.Log(conn, "Error while handling tunnel response %v: %v", msg, err)
+					logger.Warn("cannot handle tunnel response", "sequence", msg.SeqNumber, "reason", err)
 				}
 
 			case *knxnet.ConnStateRes:
 				err := conn.handleConnStateRes(msg, heartbeat)
 				if err != nil {
-					util.Log(
-						conn,
-						"Error while handling connection state response: %v", err,
-					)
+					logger.Warn("cannot handle connection state response", "reason", err)
 				}
 			}
 		}
@@ -543,32 +555,38 @@ func (conn *Tunnel) process() error {
 // serve serves the tunnel connection. It can sustain certain failures. This method will try to
 // reconnect in case of a heartbeat failure or disconnect.
 func (conn *Tunnel) serve() {
-	util.Log(conn, "Started worker")
-	defer util.Log(conn, "Worker exited")
+	conn.logger().Debug("tunnel worker started")
+	// Close waits for the last message of this worker too. The socket may still log afterwards.
+	defer conn.wait.Done()
+	defer func() { conn.logger().Debug("tunnel worker exited") }()
 
 	defer close(conn.ack)
 	defer close(conn.inbound)
-	defer conn.wait.Done()
 
 	for {
 		err := conn.process()
-
-		if err != nil {
-			util.Log(conn, "Server terminated with error: %v", err)
+		// A connection that ends during Close is not lost, whatever ended it.
+		if err == nil || conn.closing.Load() {
+			return
 		}
+
+		logger := conn.logger()
+		logger.Warn("connection lost", "reason", err)
 
 		// Check if we can try again.
 		if err == errDisconnected || err == errHeartbeatFailed {
-			util.Log(conn, "Attempting reconnect")
+			logger.Info("reconnecting")
 
 			reconnErr := conn.requestConn()
 
 			if reconnErr == nil {
-				util.Log(conn, "Reconnect succeeded")
+				conn.logger().Info("connection restored")
 				continue
 			}
 
-			util.Log(conn, "Reconnect failed: %v", reconnErr)
+			if !conn.closing.Load() {
+				logger.Error("reconnect failed", "reason", reconnErr)
+			}
 		}
 
 		return
@@ -584,11 +602,13 @@ func NewTunnel(
 ) (tunnel *Tunnel, err error) {
 	var sock knxnet.Socket
 
+	config.Logger = cmp.Or(config.Logger, discardLogger).With("server", gatewayAddr)
+
 	// Create socket which will be used for communication.
 	if config.UseTCP {
-		sock, err = knxnet.DialTunnelTCP(gatewayAddr)
+		sock, err = knxnet.DialTunnelTCP(gatewayAddr, knxnet.WithLogger(config.Logger))
 	} else {
-		sock, err = knxnet.DialTunnelUDP(gatewayAddr)
+		sock, err = knxnet.DialTunnelUDP(gatewayAddr, knxnet.WithLogger(config.Logger))
 	}
 
 	if err != nil {
@@ -622,6 +642,8 @@ func NewTunnel(
 // disconnect request is sent, it does not wait for a disconnect response.
 func (conn *Tunnel) Close() {
 	conn.once.Do(func() {
+		// The worker must know about the request before the gateway can answer it.
+		conn.closing.Store(true)
 		conn.requestDisc()
 
 		close(conn.done)
@@ -654,7 +676,7 @@ func NewGroupTunnel(gatewayAddr string, config TunnelConfig) (gt GroupTunnel, er
 
 	if err == nil {
 		gt.inbound = make(chan GroupEvent)
-		go serveGroupInbound(gt.Tunnel.Inbound(), gt.inbound)
+		go serveGroupInbound(gt.Tunnel.Inbound(), gt.inbound, gt.config.Logger)
 	}
 
 	return
