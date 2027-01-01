@@ -4,7 +4,13 @@
 package dpt
 
 import (
+	"fmt"
 	"math"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
 )
 
 // Define epsilon constant for floating point checks
@@ -28,4 +34,92 @@ func get_float_quantization_error(value, resolution float32, mantis int) float32
 
 	// Scale back the quantization error with the given resolution
 	return float32(q) / resolution
+}
+
+// datapointSpec describes a datapoint type as the KNX standard defines it. The
+// type is named by its number, so that a missing type fails an assertion and
+// not the compilation of the package.
+type datapointSpec struct {
+	name     string
+	kind     reflect.Kind
+	unit     string
+	examples []datapointExample
+}
+
+// datapointExample is a value together with its complete payload and its text.
+type datapointExample struct {
+	value any
+	data  []byte
+	text  string
+}
+
+func (s datapointSpec) check(t *testing.T) {
+	t.Helper()
+
+	d := produceDatapoint(t, s.name)
+	goType := "DPT_" + strings.ReplaceAll(s.name, ".", "")
+
+	assert.Equal(t, goType, reflect.TypeOf(d).Elem().Name())
+	assert.Contains(t, ListSupportedTypes(), s.name)
+	assert.Equal(t, s.kind, reflect.TypeOf(d).Elem().Kind())
+	assert.Equal(t, s.unit, d.Unit())
+
+	for _, example := range s.examples {
+		t.Run(example.text, func(t *testing.T) { example.check(t, s.name) })
+	}
+
+	s.checkInvalidLengths(t)
+}
+
+func (s datapointSpec) checkInvalidLengths(t *testing.T) {
+	t.Helper()
+
+	validLength := len(s.examples[0].data)
+	for length := range validLength + 2 {
+		if length == validLength {
+			continue
+		}
+		t.Run(fmt.Sprintf("%d bytes", length), func(t *testing.T) {
+			d := produceDatapoint(t, s.name)
+
+			assert.ErrorIs(t, d.Unpack(make([]byte, length)), ErrInvalidLength)
+		})
+	}
+}
+
+func (e datapointExample) check(t *testing.T, name string) {
+	t.Helper()
+
+	unpacked := produceDatapoint(t, name)
+	assert.NoError(t, unpacked.Unpack(e.data))
+	assert.Equal(t, e.value, datapointNumber(unpacked, reflect.TypeOf(e.value)))
+
+	d := datapointOf(t, name, e.value)
+	assert.Equal(t, e.data, d.Pack())
+	assert.Equal(t, e.text, d.String())
+}
+
+func produceDatapoint(t *testing.T, name string) Datapoint {
+	t.Helper()
+
+	d, ok := Produce(name)
+	if !assert.True(t, ok, "DPT %s is not registered", name) {
+		t.FailNow()
+	}
+
+	return d
+}
+
+func datapointOf(t *testing.T, name string, value any) Datapoint {
+	t.Helper()
+
+	d := produceDatapoint(t, name)
+	target := reflect.ValueOf(d).Elem()
+	target.Set(reflect.ValueOf(value).Convert(target.Type()))
+
+	return d
+}
+
+func datapointNumber(d Datapoint, as reflect.Type) any {
+	return reflect.ValueOf(d).Elem().Convert(as).Interface()
 }

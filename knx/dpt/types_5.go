@@ -103,3 +103,72 @@ func (d DPT_5005) Unit() string {
 func (d DPT_5005) String() string {
 	return fmt.Sprintf("%d", uint8(d))
 }
+
+// DPT_5006 represents DPT 5.006 / Tariff (0..254).
+type DPT_5006 uint8
+
+func (d DPT_5006) Pack() []byte {
+	return packU8(min(uint8(d), 254))
+}
+
+func (d *DPT_5006) Unpack(data []byte) error {
+	var value uint8
+	if err := unpackU8(data, &value); err != nil {
+		return err
+	}
+
+	// The KNX master data limits the tariff to 254.
+	if value > 254 {
+		return fmt.Errorf("tariff \"%d\" outside range [0, 254]", value)
+	}
+
+	*d = DPT_5006(value)
+
+	return nil
+}
+
+func (d DPT_5006) Unit() string {
+	return ""
+}
+
+func (d DPT_5006) String() string {
+	return fmt.Sprintf("%d", uint8(d))
+}
+
+// DPT_5010 represents DPT 5.010 / Value_1_Ucount.
+type DPT_5010 uint8
+
+func (d DPT_5010) Pack() []byte {
+	return packU8(uint8(d))
+}
+
+func (d *DPT_5010) Unpack(data []byte) error {
+	return unpackU8(data, (*uint8)(d))
+}
+
+func (d DPT_5010) Unit() string {
+	return "counter pulses"
+}
+
+func (d DPT_5010) String() string {
+	return fmt.Sprintf("%d counter pulses", uint8(d))
+}
+
+// DPT_5100 represents DPT 5.100 / FanStage.
+type DPT_5100 uint8
+
+func (d DPT_5100) Pack() []byte {
+	return packU8(uint8(d))
+}
+
+func (d *DPT_5100) Unpack(data []byte) error {
+	return unpackU8(data, (*uint8)(d))
+}
+
+func (d DPT_5100) Unit() string {
+	return "fan stage"
+}
+
+func (d DPT_5100) String() string {
+	return fmt.Sprintf("%d fan stage", uint8(d))
+}

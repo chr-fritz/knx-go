@@ -3,6 +3,7 @@ package dpt
 import (
 	"math"
 	"math/rand"
+	"reflect"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -79,4 +80,54 @@ func TestDPT_5005(t *testing.T) {
 	assert.Equal(t, knxValue, dptValue.Pack())
 
 	assert.Equal(t, "42", dptValue.String())
+}
+
+func TestDPT_5_CounterTypes(t *testing.T) {
+	tests := []datapointSpec{
+		{
+			name: "5.006",
+			kind: reflect.Uint8,
+			unit: "",
+			examples: []datapointExample{
+				{uint8(0), []byte{0, 0x00}, "0"},
+				{uint8(127), []byte{0, 0x7F}, "127"},
+				{uint8(254), []byte{0, 0xFE}, "254"},
+			},
+		},
+		{
+			name: "5.010",
+			kind: reflect.Uint8,
+			unit: "counter pulses",
+			examples: []datapointExample{
+				{uint8(0), []byte{0, 0x00}, "0 counter pulses"},
+				{uint8(128), []byte{0, 0x80}, "128 counter pulses"},
+				{uint8(255), []byte{0, 0xFF}, "255 counter pulses"},
+			},
+		},
+		{
+			name: "5.100",
+			kind: reflect.Uint8,
+			unit: "fan stage",
+			examples: []datapointExample{
+				{uint8(0), []byte{0, 0x00}, "0 fan stage"},
+				{uint8(128), []byte{0, 0x80}, "128 fan stage"},
+				{uint8(255), []byte{0, 0xFF}, "255 fan stage"},
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, tt.check)
+	}
+}
+
+func TestDPT_5006_Unpack_Reserved(t *testing.T) {
+	d := produceDatapoint(t, "5.006")
+
+	assert.Error(t, d.Unpack([]byte{0, 0xFF}))
+}
+
+func TestDPT_5006_Pack_LimitsToRange(t *testing.T) {
+	d := datapointOf(t, "5.006", uint8(255))
+
+	assert.Equal(t, []byte{0, 0xFE}, d.Pack())
 }
