@@ -22,6 +22,8 @@ import (
 type RouterConfig struct {
 	// Specify how many sent messages to retain. This is important for when a router indicates that
 	// it has lost some messages. If you do not expect to saturate the router, keep this low.
+	// Up to the same number of older messages is kept while they still have to be sent again.
+	// Beyond that the oldest one is given up with a warning.
 	RetainCount uint
 	// Specifies the interface used to send and receive KNXnet/IP packets. If the interface
 	// is nil, the system-assigned multicast interface is used.
@@ -60,37 +62,113 @@ type Router struct {
 	config        RouterConfig
 	inbound       chan cemi.Message
 	sendMu        sync.Mutex
-	retainer      *list.List
 	postSendPause time.Duration
 	pause         sendPause
+
+	// retainMu guards the fields below. Unlike sendMu it is never held during a pause, because the
+	// worker needs it.
+	retainMu         sync.Mutex
+	retainer         *list.List
+	resending        bool
+	sending          bool
+	lostWhileSending uint16
 }
 
-// sendMultiple sends each message from the slice. Doesn't matter if one fails, all will be tried.
-func (router *Router) sendMultiple(messages []cemi.Message) {
-	for _, message := range messages {
-		router.Send(message)
+// A retainedTelegram holds the state of its resend itself, so that the order of sending is also the
+// order of resending.
+type retainedTelegram struct {
+	message cemi.Message
+	waiting bool
+	failed  bool
+}
+
+// resendLost returns without waiting until the last count messages are sent again.
+func (router *Router) resendLost(count uint16) {
+	router.retainMu.Lock()
+	defer router.retainMu.Unlock()
+
+	// Only the result of Send tells whether its telegram is one of the last messages.
+	if router.sending {
+		router.lostWhileSending = max(router.lostWhileSending, count)
+		return
+	}
+	router.requestResend(count)
+}
+
+// requestResend picks the last count messages, and those whose resend has failed. It needs retainMu.
+func (router *Router) requestResend(count uint16) {
+	if count == 0 {
+		return
+	}
+
+	remaining := int(count)
+	for element := router.retainer.Back(); element != nil; element = element.Prev() {
+		telegram := element.Value.(*retainedTelegram)
+		if remaining > 0 || telegram.failed {
+			telegram.waiting = true
+		}
+		remaining--
+	}
+	if !router.resending {
+		router.resending = true
+		go router.serveResends()
 	}
 }
 
-// resendLost resends the last count messages.
-func (router *Router) resendLost(count uint16) {
+func (router *Router) serveResends() {
+	logger := cmp.Or(router.config.Logger, discardLogger)
+	for {
+		found, err := router.resendNext()
+		if !found || errors.Is(err, net.ErrClosed) {
+			return
+		}
+		if err != nil {
+			logger.Warn("resending a telegram failed", "reason", err)
+		}
+	}
+}
+
+// resendNext picks the telegram after the pause, because an older one may be requested until then.
+func (router *Router) resendNext() (found bool, err error) {
 	router.sendMu.Lock()
 	defer router.sendMu.Unlock()
 
-	// Make sure not to overflow our retainer list.
-	if int(count) > router.retainer.Len() {
-		count = uint16(router.retainer.Len())
+	if err := router.pause.wait(); err != nil {
+		return false, err
 	}
 
-	messages := make([]cemi.Message, count)
-
-	// Retrieve the messages in reverse. This enables us to resend them in the order in which the
-	// have been sent initially.
-	for i := len(messages) - 1; i >= 0; i-- {
-		messages[i] = router.retainer.Remove(router.retainer.Back()).(cemi.Message)
+	telegram := router.nextLost()
+	if telegram == nil {
+		return false, nil
 	}
+	err = router.transmit(telegram.message)
+	router.endResend(telegram, err)
+	return true, err
+}
 
-	go router.sendMultiple(messages)
+// nextLost returns nil if no telegram waits. The worker has to end then.
+func (router *Router) nextLost() *retainedTelegram {
+	router.retainMu.Lock()
+	defer router.retainMu.Unlock()
+
+	for element := router.retainer.Front(); element != nil; element = element.Next() {
+		telegram := element.Value.(*retainedTelegram)
+		if telegram.waiting {
+			telegram.waiting, telegram.failed = false, false
+			return telegram
+		}
+	}
+	router.resending = false
+	return nil
+}
+
+func (router *Router) endResend(telegram *retainedTelegram, err error) {
+	router.retainMu.Lock()
+	defer router.retainMu.Unlock()
+
+	telegram.failed = err != nil
+	// Gives up none, because only Send adds telegrams.
+	router.trimRetained()
 }
 
 // maxWaitingTelegrams bounds the memory that an application which reads too slowly can cost.
@@ -251,9 +329,8 @@ func (router *Router) serve() {
 			logger.Debug("sending paused", "duration", waitTime)
 
 		case *knxnet.RoutingLost:
-			// Resend the last msg.Count messages. A Send that waits for the end of a pause holds the
-			// lock that this needs.
-			go router.resendLost(msg.Count)
+			// Resend the last msg.Count messages.
+			router.resendLost(msg.Count)
 		}
 	}
 }
@@ -296,31 +373,88 @@ func (router *Router) Send(data cemi.Message) error {
 		return errors.New("nil-pointers are not sendable")
 	}
 
+	givenUp, err := router.sendAfterPause(data)
+	// Logged without a lock, so that a slow logger stops neither receiving nor other senders.
+	for range givenUp {
+		cmp.Or(router.config.Logger, discardLogger).Warn("too many telegrams wait for their resend, giving up the oldest",
+			"limit", router.config.RetainCount)
+	}
+	return err
+}
+
+// sendAfterPause also returns how many telegrams were given up that still had to be sent again.
+func (router *Router) sendAfterPause(data cemi.Message) (givenUp int, err error) {
 	// Held during the pause too, so that only one sender goes on when it ends.
 	router.sendMu.Lock()
 	defer router.sendMu.Unlock()
 
 	if err := router.pause.wait(); err != nil {
-		return err
+		return 0, err
 	}
 
-	err := router.sock.Send(&knxnet.RoutingInd{Payload: data})
+	router.beginSend()
+	err = router.transmit(data)
+	return router.endSend(data, err), err
+}
+
+func (router *Router) beginSend() {
+	router.retainMu.Lock()
+	defer router.retainMu.Unlock()
+
+	router.sending = true
+}
+
+func (router *Router) endSend(data cemi.Message, err error) (givenUp int) {
+	router.retainMu.Lock()
+	defer router.retainMu.Unlock()
 
 	if err == nil {
-		router.pause.extend(router.postSendPause)
-
-		// Store this for potential resending.
-		// TODO: Ensure that the retained value is independent from the parameter, i.e. not modified
-		//       when the user changes a member of data.
-		router.retainer.PushBack(data)
-
-		// We don't want to keep more messages than necessary. The overhead needs to be removed.
-		for uint(router.retainer.Len()) > router.config.RetainCount {
-			router.retainer.Remove(router.retainer.Front())
-		}
+		givenUp = router.retain(data)
 	}
+	router.requestResend(router.lostWhileSending)
+	router.sending, router.lostWhileSending = false, 0
+	return givenUp
+}
 
+// transmit needs sendMu, so that the pause after sending starts before the next telegram is sent.
+func (router *Router) transmit(data cemi.Message) error {
+	err := router.sock.Send(&knxnet.RoutingInd{Payload: data})
+	if err == nil {
+		router.pause.extend(router.postSendPause)
+	}
 	return err
+}
+
+// retain stores the message for potential resending. It needs retainMu.
+func (router *Router) retain(data cemi.Message) (givenUp int) {
+	// TODO: Ensure that the retained value is independent from the parameter, i.e. not modified
+	//       when the user changes a member of data.
+	router.retainer.PushBack(&retainedTelegram{message: data})
+	return router.trimRetained()
+}
+
+// trimRetained keeps the last RetainCount telegrams. Of the older ones it keeps those that still
+// have to be sent again, but not more than RetainCount, so that failing resends cannot pile up. It
+// returns how many of these it has given up.
+func (router *Router) trimRetained() (givenUp int) {
+	recent, older := router.config.RetainCount, router.config.RetainCount
+	for element := router.retainer.Back(); element != nil; {
+		telegram, previous := element.Value.(*retainedTelegram), element.Prev()
+		due := telegram.waiting || telegram.failed
+		switch {
+		case recent > 0:
+			recent--
+		case due && older > 0:
+			older--
+		default:
+			if due {
+				givenUp++
+			}
+			router.retainer.Remove(element)
+		}
+		element = previous
+	}
+	return givenUp
 }
 
 // Inbound returns the channel which transmits incoming data. The channel will be closed when the

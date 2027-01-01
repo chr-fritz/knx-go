@@ -5,6 +5,8 @@ package knx
 
 import (
 	"container/list"
+	"context"
+	"errors"
 	"log/slog"
 	"net"
 	"runtime"
@@ -37,10 +39,23 @@ const (
 type routerSocket struct {
 	inbound chan knxnet.Service
 
-	mu     sync.Mutex
-	closed bool
-	sends  []sentService
+	mu       sync.Mutex
+	closed   bool
+	refused  []int
+	held     *heldSend
+	attempts []int
+	sends    []sentService
+	changed  chan struct{}
 }
+
+// A heldSend keeps one telegram inside Send of the socket until the test releases it.
+type heldSend struct {
+	number  int
+	reached chan struct{}
+	release chan struct{}
+}
+
+var errRefused = errors.New("refused by the test")
 
 type sentService struct {
 	service knxnet.ServicePackable
@@ -48,21 +63,117 @@ type sentService struct {
 }
 
 func (sock *routerSocket) Send(srv knxnet.ServicePackable) error {
+	if held := sock.takeHeld(sentService{service: srv}.number()); held != nil {
+		close(held.reached)
+		<-held.release
+	}
+
 	sock.mu.Lock()
 	defer sock.mu.Unlock()
 
 	if sock.closed {
 		return net.ErrClosed
 	}
-	sock.sends = append(sock.sends, sentService{srv, time.Now()})
+	sent := sentService{srv, time.Now()}
+	sock.attempts = append(sock.attempts, sent.number())
+	if slices.Contains(sock.refused, sent.number()) {
+		return errRefused
+	}
+	sock.sends = append(sock.sends, sent)
+	close(sock.changed)
+	sock.changed = make(chan struct{})
 	return nil
 }
 
-func (sock *routerSocket) sent() []sentService {
+// number returns -1 for a service without a numbered telegram.
+func (sent sentService) number() int {
+	if ind, ok := sent.service.(*knxnet.RoutingInd); ok {
+		if telegram, ok := ind.Payload.(*cemi.LDataInd); ok {
+			return int(telegram.Destination)
+		}
+	}
+	return -1
+}
+
+// attemptsOf also counts the sends that the socket has refused.
+func (sock *routerSocket) attemptsOf(number int) int {
 	sock.mu.Lock()
 	defer sock.mu.Unlock()
 
-	return slices.Clone(sock.sends)
+	return len(slices.DeleteFunc(slices.Clone(sock.attempts), func(attempt int) bool { return attempt != number }))
+}
+
+// refuse lets sending of exactly these telegrams fail from now on.
+func (sock *routerSocket) refuse(numbers ...int) {
+	sock.mu.Lock()
+	defer sock.mu.Unlock()
+
+	sock.refused = numbers
+}
+
+// hold keeps the next send of the telegram inside the socket. The returned function releases it.
+func (sock *routerSocket) hold(t *testing.T, number int) (reached <-chan struct{}, release func()) {
+	t.Helper()
+
+	held := &heldSend{number, make(chan struct{}), make(chan struct{})}
+	sock.mu.Lock()
+	defer sock.mu.Unlock()
+
+	sock.held = held
+	release = sync.OnceFunc(func() { close(held.release) })
+	t.Cleanup(release)
+	return held.reached, release
+}
+
+func (sock *routerSocket) takeHeld(number int) *heldSend {
+	sock.mu.Lock()
+	defer sock.mu.Unlock()
+
+	if sock.held == nil || sock.held.number != number {
+		return nil
+	}
+	held := sock.held
+	sock.held = nil
+	return held
+}
+
+// snapshot returns the sends and a channel that is closed once there is a further one.
+func (sock *routerSocket) snapshot() ([]sentService, <-chan struct{}) {
+	sock.mu.Lock()
+	defer sock.mu.Unlock()
+
+	return slices.Clone(sock.sends), sock.changed
+}
+
+func (sock *routerSocket) awaitSent(t *testing.T, count int) []sentService {
+	t.Helper()
+
+	timeout := time.After(logTimeout)
+	for {
+		sent, changed := sock.snapshot()
+		if len(sent) >= count {
+			return sent
+		}
+
+		select {
+		case <-changed:
+		case <-timeout:
+			t.Fatalf("expected %d sends, got the telegrams %v", count, sentNumbers(sent))
+		}
+	}
+}
+
+func sentNumbers(sent []sentService) []int {
+	var numbers []int
+	for _, srv := range sent {
+		numbers = append(numbers, srv.number())
+	}
+	return numbers
+}
+
+func (sock *routerSocket) sent() []sentService {
+	sent, _ := sock.snapshot()
+	return sent
 }
 
 func (sock *routerSocket) Inbound() <-chan knxnet.Service {
@@ -126,7 +237,7 @@ func telegramNumber(t *testing.T, msg cemi.Message) int {
 func startRouter(t *testing.T, config RouterConfig) (*Router, *routerSocket) {
 	t.Helper()
 
-	sock := &routerSocket{inbound: make(chan knxnet.Service)}
+	sock := &routerSocket{inbound: make(chan knxnet.Service), changed: make(chan struct{})}
 	router := &Router{
 		sock:          sock,
 		config:        checkRouterConfig(config),
@@ -600,5 +711,483 @@ func TestRouter_logsPauseAsDebug(t *testing.T) {
 			t.Errorf("expected a debug message with the duration %d, got: %v", longestWait, records)
 		}
 		assertLevels(t, aboveDebug(records))
+	})
+}
+
+// sendTelegrams sends the telegrams from 0 on.
+func sendTelegrams(t *testing.T, router *Router, count int) {
+	t.Helper()
+
+	for number := range count {
+		sendNow(t, router, number)
+	}
+}
+
+// resentAfterLost returns the telegrams that the router sends because of the routing lost message.
+func resentAfterLost(t *testing.T, sock *routerSocket, count uint16) []int {
+	t.Helper()
+
+	before := len(sock.sent())
+	sock.deliver(t, &knxnet.RoutingLost{Count: count})
+	synctest.Wait()
+	return sentNumbers(sock.sent()[before:])
+}
+
+func assertTelegrams(t *testing.T, step string, got []int, want ...int) {
+	t.Helper()
+
+	if !slices.Equal(got, want) {
+		t.Fatalf("%s: expected the telegrams %v, got %v", step, want, got)
+	}
+}
+
+func TestRouter_keepsTelegramAfterFailedResend(t *testing.T) {
+	const sent = 5
+	tests := []struct {
+		name    string
+		retain  uint
+		lost    uint16
+		refused []int
+		partly  []int
+		all     []int
+	}{
+		{"first one fails", 32, 3, []int{2}, []int{3, 4}, []int{2, 3, 4}},
+		{"one in between fails", 32, 3, []int{3}, []int{2, 4}, []int{2, 3, 4}},
+		{"all fail", 32, 3, []int{2, 3, 4}, nil, []int{2, 3, 4}},
+		{"more lost than sent", 32, 65535, []int{1}, []int{0, 2, 3, 4}, []int{0, 1, 2, 3, 4}},
+		{"more lost than retained", 3, 4, []int{3}, []int{2, 4}, []int{2, 3, 4}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				router, sock := startRouter(t, RouterConfig{RetainCount: tt.retain})
+				sendTelegrams(t, router, sent)
+
+				sock.refuse(tt.refused...)
+				assertTelegrams(t, "failing resend", resentAfterLost(t, sock, tt.lost), tt.partly...)
+
+				sock.refuse()
+				assertTelegrams(t, "next resend", resentAfterLost(t, sock, tt.lost), tt.all...)
+
+				sendNow(t, router, sent)
+				assertTelegrams(t, "resend after a new telegram", resentAfterLost(t, sock, 2), sent-1, sent)
+			})
+		})
+	}
+}
+
+func TestRouter_warnsAboutFailedResend(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		rec := newLogRecorder()
+		router, sock := startRouter(t, RouterConfig{Logger: rec.logger()})
+		sendTelegrams(t, router, 3)
+
+		sock.refuse(0, 2)
+		resentAfterLost(t, sock, 3)
+
+		messages := aboveDebug(rec.records(t))
+		assertLevels(t, messages, slog.LevelWarn, slog.LevelWarn)
+		for _, message := range messages {
+			message.assertReason(t, errRefused.Error())
+		}
+
+		sock.refuse()
+		sock.deliver(t, busyFor(longestWait))
+		resentAfterLost(t, sock, 3)
+		_ = sock.Close()
+		synctest.Wait()
+
+		if further := aboveDebug(rec.records(t))[len(messages):]; len(further) != 0 {
+			t.Errorf("expected no warning about a resend that the closed socket ends, got: %v", further)
+		}
+		assertNoTelegramContents(t, rec.text())
+	})
+}
+
+func TestRouter_resendsOnceForLostMessagesDuringPause(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const afterSending = time.Second
+		router, sock := startRouter(t, RouterConfig{PostSendPauseDuration: afterSending})
+		sendTelegrams(t, router, 5)
+		synctest.Wait()
+
+		busyAt := time.Now()
+		sock.deliver(t, busyFor(longestWait))
+		before := bubbleGoroutines(t)
+		const lostMessages = 100
+		for i := range lostMessages {
+			sock.deliver(t, &knxnet.RoutingLost{Count: []uint16{1, 3, 2}[i%3]})
+		}
+		// Checked before the clock of the bubble is needed, which waiting for a mutex would stop.
+		if started := bubbleGoroutines(t) - before; started > lostMessages/2 {
+			t.Fatalf("expected a bounded number of goroutines, %d lost messages started %d", lostMessages, started)
+		}
+		time.Sleep(2 * longestWait)
+
+		resent := sock.sent()[5:]
+		assertTelegrams(t, "resend after the pause", sentNumbers(resent), 2, 3, 4)
+		earliest := busyAt.Add(longestWait)
+		for _, srv := range resent {
+			if srv.at.Before(earliest) {
+				t.Errorf("telegram %d was sent %v too early", srv.number(), earliest.Sub(srv.at))
+			}
+			earliest = srv.at.Add(afterSending)
+		}
+	})
+}
+
+// Real time, because the resend may wait for a mutex that the waiting Send holds.
+func TestRouter_resendsOnlyTelegramsSentBeforeLost(t *testing.T) {
+	router, sock := startRouter(t, RouterConfig{})
+	sendTelegrams(t, router, 3)
+	sock.deliver(t, busyFor(2*time.Second))
+	sock.deliver(t, numberedTelegram(0))
+
+	const waiting = 3
+	result := sendTelegram(router, waiting)
+	// Only lets Send come first, a correct router passes in either order.
+	time.Sleep(100 * time.Millisecond)
+	sock.deliver(t, &knxnet.RoutingLost{Count: 2})
+	if err := receive(t, result); err != nil {
+		t.Fatal(err)
+	}
+
+	afterPause := sentNumbers(sock.awaitSent(t, 6)[3:])
+	resent := slices.DeleteFunc(slices.Clone(afterPause), func(number int) bool { return number == waiting })
+	if !slices.Equal(resent, []int{1, 2}) || len(afterPause) != 3 {
+		t.Errorf("expected telegram %d once and the telegrams 1 and 2 again, got %v", waiting, afterPause)
+	}
+}
+
+// Real time, because the resend may wait for a mutex that the waiting Send holds.
+func TestRouter_resendsTelegramsOfEveryLostMessage(t *testing.T) {
+	tests := []struct {
+		name   string
+		retain uint
+	}{
+		{"both retained", 32},
+		{"newer telegram replaces the older one", 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			const older, newer = 3, 4
+			config := RouterConfig{RetainCount: tt.retain, PostSendPauseDuration: 100 * time.Millisecond}
+			router, sock := startRouter(t, config)
+			sendTelegrams(t, router, newer)
+
+			const pause = time.Second
+			busyAt := time.Now()
+			sock.deliver(t, busyFor(pause))
+			sock.deliver(t, numberedTelegram(0))
+			result := sendTelegram(router, newer)
+			awaitParked(t)
+			sock.deliver(t, &knxnet.RoutingLost{Count: 1})
+			awaitParked(t)
+			if time.Since(busyAt) >= pause {
+				t.Fatal("this computer is too slow for the pause of the test")
+			}
+			if err := receive(t, result); err != nil {
+				t.Fatal(err)
+			}
+			sock.deliver(t, &knxnet.RoutingLost{Count: 1})
+
+			// The order of the waiting Send and the waiting resend is open.
+			got := slices.Sorted(slices.Values(sentNumbers(sock.awaitSent(t, newer+3)[newer:])))
+			assertTelegrams(t, "sends and resends, sorted", got, older, newer, newer)
+		})
+	}
+}
+
+// awaitParked returns once no goroutine of a router or a sender runs. Each of them then waits for a
+// pause, a mutex or a channel. Unlike synctest.Wait it works where a goroutine waits for a mutex.
+func awaitParked(t *testing.T) {
+	t.Helper()
+
+	for deadline := time.Now().Add(logTimeout); routerIsActive(); runtime.Gosched() {
+		if time.Now().After(deadline) {
+			t.Fatal("the router does not come to rest")
+		}
+	}
+}
+
+func routerIsActive() bool {
+	for stack := range strings.SplitSeq(goroutineStacks(true), "\n\n") {
+		header, calls, _ := strings.Cut(stack, "\n")
+		// The calls of a goroutine that runs on another thread are unknown, it may be one of the router.
+		suspect := strings.Contains(calls, "stack unavailable") ||
+			strings.Contains(calls, "knx.(*Router).") || strings.Contains(calls, "knx.sendTelegram.")
+		if suspect && !isParked(header) {
+			return true
+		}
+	}
+	return false
+}
+
+// isParked knows the states that only another goroutine or a timer ends. Others, such as waiting for
+// the garbage collector, interrupt a goroutine that still has something to do.
+func isParked(header string) bool {
+	_, state, _ := strings.Cut(header, "[")
+	return slices.ContainsFunc([]string{"select", "chan ", "sync.", "sleep"}, func(parked string) bool {
+		return strings.HasPrefix(state, parked)
+	})
+}
+
+// loseDuringSend lets a routing lost message arrive while the socket is sending the telegram. It
+// returns the telegrams that the router sends from then on and the result of that send.
+func loseDuringSend(t *testing.T, router *Router, sock *routerSocket, number int, count uint16) ([]int, error) {
+	t.Helper()
+
+	before := len(sock.sent())
+	reached, release := sock.hold(t, number)
+	result := sendTelegram(router, number)
+	awaitClosed(t, reached)
+	sock.deliver(t, &knxnet.RoutingLost{Count: count})
+	// The router takes the next service only after it has handled the previous one.
+	sock.deliver(t, numberedTelegram(0))
+	release()
+	err := receive(t, result)
+	synctest.Wait()
+	return sentNumbers(sock.sent()[before:]), err
+}
+
+func TestRouter_countsTelegramInSocketAsSent(t *testing.T) {
+	tests := []struct {
+		name   string
+		retain uint
+		sent   int
+		lost   uint16
+		want   []int
+	}{
+		{"no earlier telegram", 32, 0, 1, []int{0, 0}},
+		{"instead of an earlier one", 32, 2, 1, []int{2, 2}},
+		{"together with an earlier one", 32, 2, 2, []int{2, 1, 2}},
+		{"only one retained", 1, 2, 1, []int{2, 2}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				router, sock := startRouter(t, RouterConfig{RetainCount: tt.retain})
+				sendTelegrams(t, router, tt.sent)
+
+				got, err := loseDuringSend(t, router, sock, tt.sent, tt.lost)
+
+				if err != nil {
+					t.Fatal(err)
+				}
+				assertTelegrams(t, "send and resend", got, tt.want...)
+			})
+		})
+	}
+}
+
+func TestRouter_ignoresTelegramThatWasNeverSent(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const unsent = 2
+		router, sock := startRouter(t, RouterConfig{RetainCount: unsent})
+		sendTelegrams(t, router, unsent)
+
+		sock.refuse(unsent)
+		got, err := loseDuringSend(t, router, sock, unsent, 1)
+		if err == nil {
+			t.Fatal("expected an error of the refused send")
+		}
+		assertTelegrams(t, "lost during the failing send", got, unsent-1)
+
+		sock.refuse()
+		assertTelegrams(t, "lost after the failed send", resentAfterLost(t, sock, 65535), 0, 1)
+		if attempts := sock.attemptsOf(unsent); attempts != 1 {
+			t.Errorf("expected no resend of the telegram that was never sent, got %d attempts", attempts)
+		}
+	})
+}
+
+// failResendsAfterNewerSends sends the newer telegrams while the resends of all retained ones wait,
+// and refuses the resends of the failing ones after that.
+func failResendsAfterNewerSends(t *testing.T, router *Router, sock *routerSocket, newer, failing []int) {
+	t.Helper()
+
+	const pause = time.Second
+	before := len(sock.sent())
+	sock.refuse(failing...)
+	busyAt := time.Now()
+	sock.deliver(t, busyFor(pause))
+	sock.deliver(t, numberedTelegram(0))
+
+	// Each one waits before the next one starts, so that they go on in this order.
+	var results []<-chan error
+	for _, number := range newer {
+		results = append(results, sendTelegram(router, number))
+		awaitParked(t)
+	}
+	sock.deliver(t, &knxnet.RoutingLost{Count: 65535})
+	awaitParked(t)
+	if time.Since(busyAt) >= pause {
+		t.Fatal("this computer is too slow for the pause of the test")
+	}
+
+	for _, result := range results {
+		if err := receive(t, result); err != nil {
+			t.Fatal(err)
+		}
+	}
+	awaitParked(t)
+	if sent := sentNumbers(sock.sent()[before:]); !slices.Equal(sent[:len(newer)], newer) {
+		t.Fatalf("expected the sends of %v before any resend, got %v", newer, sent)
+	}
+	sock.refuse()
+}
+
+// resentWithoutPause is resentAfterLost for a test outside a synctest bubble.
+func resentWithoutPause(t *testing.T, sock *routerSocket, count uint16) []int {
+	t.Helper()
+
+	before := len(sock.sent())
+	sock.deliver(t, &knxnet.RoutingLost{Count: count})
+	awaitParked(t)
+	return sentNumbers(sock.sent()[before:])
+}
+
+// Real time, because the resends may wait for a mutex that the waiting Send holds.
+func TestRouter_keepsReplacedTelegramAfterFailedResend(t *testing.T) {
+	tests := []struct {
+		name    string
+		retain  uint
+		failing []int
+		newer   []int
+		lost    uint16
+		want    []int
+		further []int
+	}{
+		{"only one retained", 1, []int{0}, []int{1}, 1, []int{0, 1}, []int{1}},
+		{"all fail", 3, []int{0, 1, 2}, []int{3, 4, 5}, 1, []int{0, 1, 2, 5}, []int{5}},
+		{"one fails", 3, []int{1}, []int{3, 4, 5}, 2, []int{1, 4, 5}, []int{4, 5}},
+		{"more lost than retained", 3, []int{2}, []int{3, 4, 5}, 65535, []int{2, 3, 4, 5}, []int{3, 4, 5}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			router, sock := startRouter(t, RouterConfig{RetainCount: tt.retain})
+			sendTelegrams(t, router, int(tt.retain))
+
+			failResendsAfterNewerSends(t, router, sock, tt.newer, tt.failing)
+
+			assertTelegrams(t, "next lost message", resentWithoutPause(t, sock, tt.lost), tt.want...)
+			assertTelegrams(t, "further lost message", resentWithoutPause(t, sock, tt.lost), tt.further...)
+		})
+	}
+}
+
+// Real time, because the resends may wait for a mutex that the waiting Send holds.
+func TestRouter_limitsReplacedTelegramsAfterFailedResend(t *testing.T) {
+	router, sock := startRouter(t, RouterConfig{RetainCount: 2})
+	sendTelegrams(t, router, 2)
+
+	failResendsAfterNewerSends(t, router, sock, []int{2, 3}, []int{0, 1})
+	failResendsAfterNewerSends(t, router, sock, []int{4, 5}, []int{0, 1, 2, 3})
+
+	assertTelegrams(t, "next lost message", resentWithoutPause(t, sock, 1), 2, 3, 5)
+}
+
+// assertGivenUp expects one warning with the limit for each telegram that the router has given up. The
+// only other warnings are those about failed resends, which have a reason.
+func assertGivenUp(t *testing.T, rec *logRecorder, step string, count int, limit uint) {
+	t.Helper()
+
+	warnings := slices.DeleteFunc(aboveDebug(rec.records(t)), func(record logRecord) bool {
+		return record["reason"] != nil
+	})
+	if len(warnings) != count {
+		t.Fatalf("%s: expected %d warnings without a reason, got: %v", step, count, warnings)
+	}
+	for _, warning := range warnings {
+		assertLevels(t, []logRecord{warning}, slog.LevelWarn)
+		warning.assertField(t, "limit", limit)
+	}
+	assertNoTelegramContents(t, rec.text())
+}
+
+func TestRouter_warnsAboutGivenUpTelegramAfterFailedResend(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const retain = 2
+		rec := newLogRecorder()
+		router, sock := startRouter(t, RouterConfig{RetainCount: retain, Logger: rec.logger()})
+		sendTelegrams(t, router, 2)
+
+		sock.refuse(0, 1)
+		resentAfterLost(t, sock, 65535)
+		sendNow(t, router, 2)
+		sendNow(t, router, 3)
+		assertGivenUp(t, rec, "0 and 1 are kept", 0, retain)
+
+		sock.refuse(0, 1, 2, 3)
+		resentAfterLost(t, sock, 65535)
+		sendNow(t, router, 4)
+		assertGivenUp(t, rec, "2 replaces 0", 1, retain)
+		sendNow(t, router, 5)
+		assertGivenUp(t, rec, "3 replaces 1", 2, retain)
+
+		sendNow(t, router, 6)
+		assertGivenUp(t, rec, "4 is not due", 2, retain)
+		sock.refuse()
+		assertTelegrams(t, "next lost message", resentAfterLost(t, sock, 1), 2, 3, 6)
+		assertGivenUp(t, rec, "2 and 3 are sent again", 2, retain)
+	})
+}
+
+// A heldWarning keeps the goroutine that logs a failed resend until the test releases it.
+type heldWarning struct {
+	slog.Handler
+	reached func()
+	release <-chan struct{}
+}
+
+func (held *heldWarning) Handle(ctx context.Context, record slog.Record) error {
+	record.Attrs(func(attr slog.Attr) bool {
+		if attr.Key == "reason" {
+			held.reached()
+			<-held.release
+		}
+		return true
+	})
+	return held.Handler.Handle(ctx, record)
+}
+
+// The router logs a failed resend without a lock, so that telegrams can be sent while others wait for
+// their resend.
+func TestRouter_warnsAboutGivenUpTelegramThatWaits(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const retain = 1
+		rec := newLogRecorder()
+		reached, release := make(chan struct{}), make(chan struct{})
+		releaseOnce := sync.OnceFunc(func() { close(release) })
+		t.Cleanup(releaseOnce)
+		logger := slog.New(&heldWarning{
+			Handler: rec.logger().Handler(),
+			reached: sync.OnceFunc(func() { close(reached) }),
+			release: release,
+		})
+		router, sock := startRouter(t, RouterConfig{RetainCount: retain, Logger: logger})
+		sendTelegrams(t, router, 1)
+		sock.refuse(0)
+		sock.deliver(t, &knxnet.RoutingLost{Count: 1})
+		awaitClosed(t, reached)
+
+		sendNow(t, router, 1)
+		resentAfterLost(t, sock, 1)
+		assertGivenUp(t, rec, "0 and 1 wait", 0, retain)
+		sendNow(t, router, 2)
+		assertGivenUp(t, rec, "1 replaces 0", 1, retain)
+		// Unlike 0, the next one has never failed.
+		resentAfterLost(t, sock, 1)
+		sendNow(t, router, 3)
+		assertGivenUp(t, rec, "2 replaces 1", 2, retain)
+		sendNow(t, router, 4)
+		assertGivenUp(t, rec, "3 is not due", 2, retain)
+
+		releaseOnce()
+		synctest.Wait()
+		assertTelegrams(t, "sends and resend", sentNumbers(sock.sent()), 0, 1, 2, 3, 4, 2)
+		assertGivenUp(t, rec, "2 is sent again", 2, retain)
 	})
 }
