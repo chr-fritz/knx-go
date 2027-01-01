@@ -35,6 +35,10 @@ var dptTypes = map[string]Datapoint{
 	"1.024": new(DPT_1024),
 	"1.100": new(DPT_1100),
 
+	// 3.xxx
+	"3.007": new(DPT_3007),
+	"3.008": new(DPT_3008),
+
 	// 5.xxx
 	"5.001": new(DPT_5001),
 	"5.003": new(DPT_5003),
