@@ -201,3 +201,22 @@ func (d DPT_8011) Unit() string {
 func (d DPT_8011) String() string {
 	return fmt.Sprintf("%d °", int16(d))
 }
+
+// DPT_8012 represents DPT 8.012 / Length m.
+type DPT_8012 int16
+
+func (d DPT_8012) Pack() []byte {
+	return packV16(int16(d))
+}
+
+func (d *DPT_8012) Unpack(data []byte) error {
+	return unpackV16(data, (*int16)(d))
+}
+
+func (d DPT_8012) Unit() string {
+	return "m"
+}
+
+func (d DPT_8012) String() string {
+	return fmt.Sprintf("%d m", int16(d))
+}

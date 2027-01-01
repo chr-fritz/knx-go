@@ -45,6 +45,7 @@ var dptTypes = map[string]Datapoint{
 	"5.100": new(DPT_5100),
 
 	// 6.xxx
+	"6.001": new(DPT_6001),
 	"6.010": new(DPT_6010),
 
 	// 7.xxx
@@ -71,6 +72,7 @@ var dptTypes = map[string]Datapoint{
 	"8.007": new(DPT_8007),
 	"8.010": new(DPT_8010),
 	"8.011": new(DPT_8011),
+	"8.012": new(DPT_8012),
 
 	// 9.xxx
 	"9.001": new(DPT_9001),
@@ -81,6 +83,7 @@ var dptTypes = map[string]Datapoint{
 	"9.006": new(DPT_9006),
 	"9.007": new(DPT_9007),
 	"9.008": new(DPT_9008),
+	"9.009": new(DPT_9009),
 	"9.010": new(DPT_9010),
 	"9.011": new(DPT_9011),
 	"9.020": new(DPT_9020),
@@ -93,6 +96,8 @@ var dptTypes = map[string]Datapoint{
 	"9.027": new(DPT_9027),
 	"9.028": new(DPT_9028),
 	"9.029": new(DPT_9029),
+	"9.030": new(DPT_9030),
+	"9.031": new(DPT_9031),
 
 	// 10.xxx
 	"10.001": new(DPT_10001),

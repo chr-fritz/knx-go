@@ -6,6 +6,7 @@ package dpt
 import (
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"math"
 )
 
@@ -135,6 +136,21 @@ func unpackF16(data []byte, f *float32) error {
 	e := (data[1] >> 3) & 15
 
 	*f = 0.01 * float32(m) * float32(uint(1)<<e)
+	return nil
+}
+
+func unpackF16InRange(data []byte, f *float32, minimum, maximum float32) error {
+	var value float32
+	if err := unpackF16(data, &value); err != nil {
+		return err
+	}
+
+	if value < minimum || value > maximum {
+		return fmt.Errorf("value \"%.2f\" outside range [%.2f, %.2f]", value, minimum, maximum)
+	}
+
+	*f = value
+
 	return nil
 }
 

@@ -7,6 +7,9 @@ import (
 	"fmt"
 )
 
+// The KNX master data ends the ranges one step below the largest number of the format.
+const maxF16Value = 670433.28
+
 // DPT_9001 represents DPT 9.001 / Temperature °C.
 type DPT_9001 float32
 
@@ -298,6 +301,25 @@ func (d DPT_9008) Unit() string {
 
 func (d DPT_9008) String() string {
 	return fmt.Sprintf("%.2f ppm", float32(d))
+}
+
+// DPT_9009 represents DPT 9.009 / Air flow m³/h.
+type DPT_9009 float32
+
+func (d DPT_9009) Pack() []byte {
+	return packF16(min(max(float32(d), -671088.64), maxF16Value))
+}
+
+func (d *DPT_9009) Unpack(data []byte) error {
+	return unpackF16InRange(data, (*float32)(d), -671088.64, maxF16Value)
+}
+
+func (d DPT_9009) Unit() string {
+	return "m³/h"
+}
+
+func (d DPT_9009) String() string {
+	return fmt.Sprintf("%.2f m³/h", float32(d))
 }
 
 // DPT_9010 represents DPT 9.010 / Time s.
@@ -730,4 +752,42 @@ func (d DPT_9029) Unit() string {
 
 func (d DPT_9029) String() string {
 	return fmt.Sprintf("%.2f g/m³", float32(d))
+}
+
+// DPT_9030 represents DPT 9.030 / Concentration µg/m³.
+type DPT_9030 float32
+
+func (d DPT_9030) Pack() []byte {
+	return packF16(min(max(float32(d), 0), maxF16Value))
+}
+
+func (d *DPT_9030) Unpack(data []byte) error {
+	return unpackF16InRange(data, (*float32)(d), 0, maxF16Value)
+}
+
+func (d DPT_9030) Unit() string {
+	return "µg/m³"
+}
+
+func (d DPT_9030) String() string {
+	return fmt.Sprintf("%.2f µg/m³", float32(d))
+}
+
+// DPT_9031 represents DPT 9.031 / Coefficient.
+type DPT_9031 float32
+
+func (d DPT_9031) Pack() []byte {
+	return packF16(min(max(float32(d), 0), maxF16Value))
+}
+
+func (d *DPT_9031) Unpack(data []byte) error {
+	return unpackF16InRange(data, (*float32)(d), 0, maxF16Value)
+}
+
+func (d DPT_9031) Unit() string {
+	return ""
+}
+
+func (d DPT_9031) String() string {
+	return fmt.Sprintf("%.2f", float32(d))
 }

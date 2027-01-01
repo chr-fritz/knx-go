@@ -4,10 +4,14 @@
 package dpt
 
 import (
+	"fmt"
+	"reflect"
 	"testing"
 
 	"math"
 	"math/rand"
+
+	"github.com/stretchr/testify/assert"
 )
 
 // Test DPT 9.001 (Temperature) with values within range
@@ -631,5 +635,117 @@ func TestDPT_9023_Unit(t *testing.T) {
 	}
 	if got, want := value.String(), "1.50 K/%"; got != want {
 		t.Errorf("String() = %q, want %q", got, want)
+	}
+}
+
+func TestDPT_9_FlowAndConcentrationTypes(t *testing.T) {
+	tests := []datapointSpec{
+		{
+			name: "9.009",
+			kind: reflect.Float32,
+			unit: "m³/h",
+			examples: []datapointExample{
+				{float32(-30), []byte{0, 0x8A, 0x24}, "-30.00 m³/h"},
+				{float32(0), []byte{0, 0x00, 0x00}, "0.00 m³/h"},
+				{float32(0.25), []byte{0, 0x00, 0x19}, "0.25 m³/h"},
+				{float32(120), []byte{0, 0x1D, 0xDC}, "120.00 m³/h"},
+			},
+		},
+		{
+			name: "9.030",
+			kind: reflect.Float32,
+			unit: "µg/m³",
+			examples: []datapointExample{
+				{float32(0), []byte{0, 0x00, 0x00}, "0.00 µg/m³"},
+				{float32(0.25), []byte{0, 0x00, 0x19}, "0.25 µg/m³"},
+				{float32(120), []byte{0, 0x1D, 0xDC}, "120.00 µg/m³"},
+			},
+		},
+		{
+			name: "9.031",
+			kind: reflect.Float32,
+			unit: "",
+			examples: []datapointExample{
+				{float32(0), []byte{0, 0x00, 0x00}, "0.00"},
+				{float32(0.25), []byte{0, 0x00, 0x19}, "0.25"},
+				{float32(120), []byte{0, 0x1D, 0xDC}, "120.00"},
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, tt.check)
+	}
+}
+
+func TestDPT_9_FlowAndConcentrationTypes_Unpack_Limits(t *testing.T) {
+	tests := []struct {
+		name string
+		data []byte
+		want float32
+	}{
+		{"9.009", []byte{0, 0xF8, 0x00}, -671088.64},
+		{"9.009", []byte{0, 0x7F, 0xFE}, 670433.28},
+		{"9.030", []byte{0, 0x7F, 0xFE}, 670433.28},
+		{"9.031", []byte{0, 0x7F, 0xFE}, 670433.28},
+	}
+	for _, tt := range tests {
+		t.Run(fmt.Sprintf("%s % X", tt.name, tt.data), func(t *testing.T) {
+			d := produceDatapoint(t, tt.name)
+
+			assert.NoError(t, d.Unpack(tt.data))
+			assert.Equal(t, tt.want, datapointNumber(d, reflect.TypeFor[float32]()))
+		})
+	}
+}
+
+func TestDPT_9_FlowAndConcentrationTypes_Unpack_OutOfRange(t *testing.T) {
+	tests := []struct {
+		name string
+		data []byte
+	}{
+		{"9.009", []byte{0, 0x7F, 0xFF}},
+		{"9.030", []byte{0, 0x7F, 0xFF}},
+		{"9.030", []byte{0, 0x87, 0xFF}},
+		{"9.030", []byte{0, 0xF8, 0x00}},
+		{"9.031", []byte{0, 0x7F, 0xFF}},
+		{"9.031", []byte{0, 0x87, 0xFF}},
+		{"9.031", []byte{0, 0xF8, 0x00}},
+	}
+	for _, tt := range tests {
+		t.Run(fmt.Sprintf("%s % X", tt.name, tt.data), func(t *testing.T) {
+			d := produceDatapoint(t, tt.name)
+
+			assert.Error(t, d.Unpack(tt.data))
+		})
+	}
+}
+
+func TestDPT_9_FlowAndConcentrationTypes_Pack_LimitsToRange(t *testing.T) {
+	// packF16 truncates, so the maximum may be sent one step below 7F FE.
+	maximum := [][]byte{{0, 0x7F, 0xFE}, {0, 0x7F, 0xFD}}
+	tests := []struct {
+		name  string
+		value float32
+		want  [][]byte
+	}{
+		{"9.009", -700000, [][]byte{{0, 0xF8, 0x00}}},
+		{"9.009", -671088.64, [][]byte{{0, 0xF8, 0x00}}},
+		{"9.009", 670433.28, maximum},
+		{"9.009", 700000, maximum},
+		{"9.030", -0.01, [][]byte{{0, 0x00, 0x00}}},
+		{"9.030", -700000, [][]byte{{0, 0x00, 0x00}}},
+		{"9.030", 670433.28, maximum},
+		{"9.030", 700000, maximum},
+		{"9.031", -0.01, [][]byte{{0, 0x00, 0x00}}},
+		{"9.031", -700000, [][]byte{{0, 0x00, 0x00}}},
+		{"9.031", 670433.28, maximum},
+		{"9.031", 700000, maximum},
+	}
+	for _, tt := range tests {
+		t.Run(fmt.Sprintf("%s %.2f", tt.name, tt.value), func(t *testing.T) {
+			d := datapointOf(t, tt.name, tt.value)
+
+			assert.Contains(t, tt.want, d.Pack())
+		})
 	}
 }

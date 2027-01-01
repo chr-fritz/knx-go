@@ -8,6 +8,7 @@ import (
 
 	"math"
 	"math/rand"
+	"reflect"
 	"strings"
 )
 
@@ -229,4 +230,19 @@ func TestDPT_8004_Unit(t *testing.T) {
 	if got, want := value.String(), " s"; !strings.HasSuffix(got, want) {
 		t.Errorf("String() = %q, want suffix %q", got, want)
 	}
+}
+
+func TestDPT_8012(t *testing.T) {
+	datapointSpec{
+		name: "8.012",
+		kind: reflect.Int16,
+		unit: "m",
+		examples: []datapointExample{
+			{int16(-32768), []byte{0, 0x80, 0x00}, "-32768 m"},
+			{int16(-4661), []byte{0, 0xED, 0xCB}, "-4661 m"},
+			{int16(0), []byte{0, 0x00, 0x00}, "0 m"},
+			{int16(4660), []byte{0, 0x12, 0x34}, "4660 m"},
+			{int16(32767), []byte{0, 0x7F, 0xFF}, "32767 m"},
+		},
+	}.check(t)
 }
