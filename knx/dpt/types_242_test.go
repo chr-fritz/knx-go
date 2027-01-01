@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"reflect"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
 )
 
 func TestDPT_242600(t *testing.T) {
@@ -29,5 +31,51 @@ func TestDPT_242600(t *testing.T) {
 			fmt.Printf("%+v\n", dst)
 			t.Errorf("Value \"%s\" after pack/unpack for DPT_242600 differs. Original value was \"%v\"!", dst, src)
 		}
+	}
+}
+
+// Fixed bytes, because a round trip also passes when Pack and Unpack swap the same bits.
+var validBitsOf242600 = []struct {
+	name  string
+	value DPT_242600
+	data  []byte
+}{
+	{
+		name:  "none valid",
+		value: DPT_242600{X: 0x1234, Y: 0x5678, YBrightness: 0x9A},
+		data:  []byte{0, 0x12, 0x34, 0x56, 0x78, 0x9A, 0x00},
+	},
+	{
+		name:  "only brightness valid",
+		value: DPT_242600{X: 0x1234, Y: 0x5678, YBrightness: 0x9A, BrightnessValid: true},
+		data:  []byte{0, 0x12, 0x34, 0x56, 0x78, 0x9A, 0x01},
+	},
+	{
+		name:  "only colour valid",
+		value: DPT_242600{X: 0x1234, Y: 0x5678, YBrightness: 0x9A, ColorValid: true},
+		data:  []byte{0, 0x12, 0x34, 0x56, 0x78, 0x9A, 0x02},
+	},
+	{
+		name:  "both valid",
+		value: DPT_242600{X: 0x1234, Y: 0x5678, YBrightness: 0x9A, ColorValid: true, BrightnessValid: true},
+		data:  []byte{0, 0x12, 0x34, 0x56, 0x78, 0x9A, 0x03},
+	},
+}
+
+func TestDPT_242600_Unpack_ValidBits(t *testing.T) {
+	for _, tt := range validBitsOf242600 {
+		t.Run(tt.name, func(t *testing.T) {
+			var got DPT_242600
+			assert.NoError(t, got.Unpack(tt.data))
+			assert.Equal(t, tt.value, got)
+		})
+	}
+}
+
+func TestDPT_242600_Pack_ValidBits(t *testing.T) {
+	for _, tt := range validBitsOf242600 {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.data, tt.value.Pack())
+		})
 	}
 }

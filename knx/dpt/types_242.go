@@ -7,7 +7,7 @@ import (
 
 // DPT_242600 represents DPT 242.600 (DPT_Colour_xyY)
 // Colour xyY - x: 0-1 (= 0 - 65535) y: 0-1 (= 0 - 65535)
-// U16 U16 U8 r6B2
+// U16 U16 U8 r6B2 (bit 1: colour valid, bit 0: brightness valid)
 type DPT_242600 struct {
 	X               uint16
 	Y               uint16
@@ -17,7 +17,7 @@ type DPT_242600 struct {
 }
 
 func (d DPT_242600) Pack() []byte {
-	validBits := packB2([2]bool{d.ColorValid, d.BrightnessValid})
+	validBits := packB2([2]bool{d.BrightnessValid, d.ColorValid})
 
 	x := packU16(uint16(d.X))
 	y := packU16(uint16(d.Y))
@@ -32,7 +32,7 @@ func (d *DPT_242600) Unpack(data []byte) error {
 
 	var colorValid, brightnessValid bool
 
-	err := unpackB2(data[6], &colorValid, &brightnessValid)
+	err := unpackB2(data[6], &brightnessValid, &colorValid)
 
 	if err != nil {
 		return errors.New("unpackB2: " + err.Error())
