@@ -5,12 +5,15 @@ package knxnet
 
 import (
 	"bufio"
+	"context"
+	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
+	"sync/atomic"
 	"time"
 
-	"github.com/chr-fritz/knx-go/knx/util"
 	"golang.org/x/net/ipv4"
 )
 
@@ -25,15 +28,44 @@ type Socket interface {
 	LocalAddr() net.Addr
 }
 
+// A SocketOption configures a socket when it is created.
+type SocketOption func(*socketOptions)
+
+type socketOptions struct {
+	logger *slog.Logger
+}
+
+// WithLogger sets the logger of a socket. Without a logger, or with nil, the socket logs nothing.
+func WithLogger(logger *slog.Logger) SocketOption {
+	return func(options *socketOptions) {
+		options.logger = logger
+	}
+}
+
+func newSocketOptions(opts []SocketOption) socketOptions {
+	var options socketOptions
+	for _, opt := range opts {
+		opt(&options)
+	}
+	if options.logger == nil {
+		options.logger = slog.New(slog.DiscardHandler)
+	}
+	return options
+}
+
 // TunnelSocket is a UDP socket for KNXnet/IP packet exchange.
 type TunnelSocket struct {
 	conn    net.Conn
 	inbound <-chan Service
+
+	// disconnecting is set once a disconnect request was sent. The gateway may then end the
+	// connection before Close does.
+	disconnecting *atomic.Bool
 }
 
 // DialTunnelUDP creates a new Socket which can used to exchange KNXnet/IP packets with a single
 // endpoint through UDP.
-func DialTunnelUDP(address string) (*TunnelSocket, error) {
+func DialTunnelUDP(address string, opts ...SocketOption) (*TunnelSocket, error) {
 	addr, err := net.ResolveUDPAddr("udp4", address)
 	if err != nil {
 		return nil, err
@@ -51,14 +83,15 @@ func DialTunnelUDP(address string) (*TunnelSocket, error) {
 	conn.SetDeadline(time.Time{})
 
 	inbound := make(chan Service)
-	go serveUDPSocket(conn, addr, inbound)
+	disconnecting := new(atomic.Bool)
+	go serveUDPSocket(conn, addr, inbound, newSocketOptions(opts).logger, disconnecting)
 
-	return &TunnelSocket{conn, inbound}, nil
+	return &TunnelSocket{conn, inbound, disconnecting}, nil
 }
 
 // DialTunnelTCP creates a new Socket which can used to exchange KNXnet/IP packets with a single
 // endpoint through TCP.
-func DialTunnelTCP(address string) (*TunnelSocket, error) {
+func DialTunnelTCP(address string, opts ...SocketOption) (*TunnelSocket, error) {
 	addr, err := net.ResolveTCPAddr("tcp4", address)
 	if err != nil {
 		return nil, err
@@ -76,13 +109,18 @@ func DialTunnelTCP(address string) (*TunnelSocket, error) {
 	conn.SetDeadline(time.Time{})
 
 	inbound := make(chan Service)
-	go serveTCPSocket(conn, addr, inbound)
+	disconnecting := new(atomic.Bool)
+	go serveTCPSocket(conn, addr, inbound, newSocketOptions(opts).logger, disconnecting)
 
-	return &TunnelSocket{conn, inbound}, nil
+	return &TunnelSocket{conn, inbound, disconnecting}, nil
 }
 
 // Send transmits a KNXnet/IP packet.
 func (sock *TunnelSocket) Send(payload ServicePackable) error {
+	if _, ok := payload.(*DiscReq); ok {
+		sock.disconnecting.Store(true)
+	}
+
 	buffer := make([]byte, Size(payload))
 	Pack(buffer, payload)
 
@@ -115,14 +153,14 @@ type RouterSocket struct {
 
 // ListenRouter creates a new Socket which can be used to exchange KNXnet/IP packets with
 // multiple endpoints.
-func ListenRouter(multicastAddress string) (*RouterSocket, error) {
-	return ListenRouterOnInterface(nil, multicastAddress, false)
+func ListenRouter(multicastAddress string, opts ...SocketOption) (*RouterSocket, error) {
+	return ListenRouterOnInterface(nil, multicastAddress, false, opts...)
 }
 
 // ListenRouterOnInterface creates a new Socket which can be used to exchange KNXnet/IP packets with
 // multiple endpoints. The interface is used to send or listen for KNXnet/IP packets. If the
 // interface is nil, the system-assigned multicast interface is used.
-func ListenRouterOnInterface(ifi *net.Interface, multicastAddress string, multicastLoopbackEnabled bool) (*RouterSocket, error) {
+func ListenRouterOnInterface(ifi *net.Interface, multicastAddress string, multicastLoopbackEnabled bool, opts ...SocketOption) (*RouterSocket, error) {
 	addr, err := net.ResolveUDPAddr("udp4", multicastAddress)
 	if err != nil {
 		return nil, err
@@ -138,21 +176,22 @@ func ListenRouterOnInterface(ifi *net.Interface, multicastAddress string, multic
 		return nil, err
 	}
 
+	logger := newSocketOptions(opts).logger
 	// Just for logging purposes.
 	if loopOn, err := pc.MulticastLoopback(); err == nil {
-		util.Log(conn, "MulticastLoopback status: %v", loopOn)
+		logger.Debug("default multicast loopback", "enabled", loopOn)
 	}
 	// Setup interface with Multicast Loopback enabled if desired.
 	if err := pc.SetMulticastLoopback(multicastLoopbackEnabled); err != nil {
-		util.Log(conn, "SetMulticastLoopback error: %v", err)
+		logger.Warn("multicast loopback not set", "reason", err)
 	} else {
-		util.Log(conn, "MulticastLoopbackEnabled: %t", multicastLoopbackEnabled)
+		logger.Debug("multicast loopback set", "enabled", multicastLoopbackEnabled)
 	}
 
 	conn.SetDeadline(time.Time{})
 
 	inbound := make(chan Service)
-	go serveUDPSocket(conn, nil, inbound)
+	go serveUDPSocket(conn, nil, inbound, logger, new(atomic.Bool))
 
 	return &RouterSocket{conn, addr, inbound}, nil
 }
@@ -188,38 +227,40 @@ func (sock *RouterSocket) LocalAddr() net.Addr {
 }
 
 // serveUDPSocket is the receiver worker for a UDP socket.
-func serveUDPSocket(conn *net.UDPConn, addr *net.UDPAddr, inbound chan<- Service) {
-	util.Log(conn, "Started worker")
-	defer util.Log(conn, "Worker exited")
+func serveUDPSocket(
+	conn *net.UDPConn, addr *net.UDPAddr, inbound chan<- Service, logger *slog.Logger, disconnecting *atomic.Bool,
+) {
+	logger.Debug("socket worker started")
 
 	// A closed inbound channel indicates to its readers that the worker has terminated.
 	defer close(inbound)
+	defer logger.Debug("socket worker exited")
 
 	buffer := [1024]byte{}
 
 	for {
 		len, sender, err := conn.ReadFromUDP(buffer[:])
 		if err != nil {
-			util.Log(conn, "Error during ReadFromUDP: %v", err)
+			logReadError(logger, err, disconnecting.Load())
 			return
 		}
 
 		// Discard empty frames
 		if len == 0 {
-			util.Log(conn, "Empty frame discarded")
+			logger.Debug("empty frame discarded")
 			continue
 		}
 
 		// Validate sender origin if necessary.
 		if addr != nil && (!addr.IP.Equal(sender.IP) || addr.Port != sender.Port) {
-			util.Log(conn, "Origin validation failed: %v != %v", addr, sender)
+			logger.Debug("frame of another sender discarded", "sender", sender.String())
 			continue
 		}
 
 		var payload Service
 		_, err = Unpack(buffer[:len], &payload)
 		if err != nil {
-			util.Log(conn, "Error during Unpack: %v", err)
+			logger.Warn("invalid frame discarded", "reason", err)
 			continue
 		}
 
@@ -228,19 +269,21 @@ func serveUDPSocket(conn *net.UDPConn, addr *net.UDPAddr, inbound chan<- Service
 }
 
 // serveTCPSocket is the receiver worker for a TCP socket.
-func serveTCPSocket(conn *net.TCPConn, addr *net.TCPAddr, inbound chan<- Service) {
-	util.Log(conn, "Started worker")
-	defer util.Log(conn, "Worker exited")
+func serveTCPSocket(
+	conn *net.TCPConn, addr *net.TCPAddr, inbound chan<- Service, logger *slog.Logger, disconnecting *atomic.Bool,
+) {
+	logger.Debug("socket worker started")
 
 	// A closed inbound channel indicates to its readers that the worker has terminated.
 	defer close(inbound)
+	defer logger.Debug("socket worker exited")
 
 	connBuffer := bufio.NewReader(conn)
 
 	for {
 		header, err := connBuffer.Peek(headerSize)
 		if err != nil {
-			util.Log(conn, "Error during peeking header: %v", err)
+			logReadError(logger, err, disconnecting.Load())
 			return
 		}
 
@@ -249,36 +292,45 @@ func serveTCPSocket(conn *net.TCPConn, addr *net.TCPAddr, inbound chan<- Service
 
 		_, err = UnpackHeader(header, &serviceID, &totalLen)
 		if err != nil {
-			util.Log(conn, "Error during header inspection: %v", err)
+			logger.Warn("invalid frame header", "reason", err)
 			return
 		}
 
 		// Without a valid length the start of the next frame is unknown.
 		if totalLen < headerSize {
-			util.Log(conn, "Invalid frame length: %d", totalLen)
+			logger.Warn("invalid frame header", "reason", "length is shorter than the header", "length", totalLen)
 			return
 		}
 
 		buffer := make([]byte, totalLen)
 		len, err := io.ReadFull(connBuffer, buffer)
 		if err != nil {
-			util.Log(conn, "Error during ReadFull: %v", err)
+			logReadError(logger, err, disconnecting.Load())
 			return
 		}
 
 		// Discard empty frames
 		if len == 0 {
-			util.Log(conn, "Empty frame discarded")
+			logger.Debug("empty frame discarded")
 			continue
 		}
 
 		var payload Service
 		_, err = Unpack(buffer[:len], &payload)
 		if err != nil {
-			util.Log(conn, "Error during Unpack: %v", err)
+			logger.Warn("invalid frame discarded", "reason", err)
 			continue
 		}
 
 		inbound <- payload
 	}
+}
+
+// logReadError logs why a worker stops reading. Only an end that the owner asked for is no warning.
+func logReadError(logger *slog.Logger, err error, disconnecting bool) {
+	level := slog.LevelWarn
+	if disconnecting || errors.Is(err, net.ErrClosed) {
+		level = slog.LevelDebug
+	}
+	logger.Log(context.Background(), level, "socket read failed", "reason", err)
 }

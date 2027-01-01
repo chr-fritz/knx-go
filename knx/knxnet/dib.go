@@ -280,12 +280,10 @@ func (di *DescriptionBlock) Unpack(data []byte) (n uint, err error) {
 					return 0, err
 				}
 				di.UnknownBlocks = append(di.UnknownBlocks, u)
-				util.Log(di, "DIB not parsed: 0x%02x", ty)
 			}
 			n += uint(length)
 
 		default:
-			util.Log(di, "Found unsupported DIB with code: 0x%02x", ty)
 			n += uint(length)
 		}
 	}
