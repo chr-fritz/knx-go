@@ -1,3 +1,6 @@
+// Copyright 2022 Korbinian Pauli.
+// Licensed under the MIT license which can be found in the LICENSE file.
+
 package dpt
 
 import "fmt"
