@@ -26,7 +26,8 @@ type RouterConfig struct {
 	// Beyond that the oldest one is given up with a warning.
 	RetainCount uint
 	// Specifies the interface used to send and receive KNXnet/IP packets. If the interface
-	// is nil, the system-assigned multicast interface is used.
+	// is nil, the system chooses one. Set it on a computer with several networks, because the
+	// system may choose the wrong one.
 	Interface *net.Interface
 	// Specifies if Multicast Loopback should be enabled.
 	MulticastLoopbackEnabled bool

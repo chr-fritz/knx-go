@@ -644,3 +644,72 @@ func TestListenRouter_logsOnItsLogger(t *testing.T) {
 		})
 	}
 }
+
+// addressForSystemInterface skips the test where the system has no interface for a multicast group,
+// for example without a route. The check uses the standard library instead of the code under test,
+// so that a defect there fails the test instead of skipping it.
+func addressForSystemInterface(t *testing.T) string {
+	t.Helper()
+
+	// The system selects a free port, so that no traffic of a real bus arrives.
+	group := &net.UDPAddr{IP: net.IPv4(239, 255, 77, 14)}
+	conn, err := net.ListenMulticastUDP("udp4", nil, group)
+	if err != nil {
+		t.Skipf("the system chooses no interface for a multicast group: %v", err)
+	}
+	_ = conn.Close()
+	return group.String()
+}
+
+// assertJoined leaves the group on every interface, because the system does not tell which one it has
+// chosen. Leaving fails where the socket is no member.
+func assertJoined(t *testing.T, sock *RouterSocket) {
+	t.Helper()
+
+	interfaces, err := net.Interfaces()
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn := ipv4.NewPacketConn(sock.conn)
+	joined := slices.ContainsFunc(interfaces, func(ifi net.Interface) bool {
+		return conn.LeaveGroup(&ifi, sock.Addr()) == nil
+	})
+	if !joined {
+		t.Errorf("the socket has not joined the group %v on any interface", sock.Addr().IP)
+	}
+}
+
+func TestListenRouter_startsWithoutInterface(t *testing.T) {
+	onInterface := func(loopback bool) func(string) (*RouterSocket, error) {
+		return func(address string) (*RouterSocket, error) {
+			return ListenRouterOnInterface(nil, address, loopback)
+		}
+	}
+	tests := []struct {
+		name         string
+		listen       func(address string) (*RouterSocket, error)
+		wantLoopback bool
+	}{
+		{"ListenRouter", func(address string) (*RouterSocket, error) { return ListenRouter(address) }, false},
+		{"ListenRouterOnInterface", onInterface(false), false},
+		{"ListenRouterOnInterface with multicast loopback", onInterface(true), true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sock, err := tt.listen(addressForSystemInterface(t))
+			if err != nil {
+				t.Fatalf("expected the system to choose an interface, got: %v", err)
+			}
+			t.Cleanup(func() { _ = sock.Close() })
+
+			loopback, err := ipv4.NewPacketConn(sock.conn).MulticastLoopback()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if loopback != tt.wantLoopback {
+				t.Errorf("expected the multicast loopback %t, got %t", tt.wantLoopback, loopback)
+			}
+			assertJoined(t, sock)
+		})
+	}
+}

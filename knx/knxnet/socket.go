@@ -159,22 +159,19 @@ func ListenRouter(multicastAddress string, opts ...SocketOption) (*RouterSocket,
 
 // ListenRouterOnInterface creates a new Socket which can be used to exchange KNXnet/IP packets with
 // multiple endpoints. The interface is used to send or listen for KNXnet/IP packets. If the
-// interface is nil, the system-assigned multicast interface is used.
+// interface is nil, the system chooses one. Set it on a computer with several networks, because the
+// system may choose the wrong one.
 func ListenRouterOnInterface(ifi *net.Interface, multicastAddress string, multicastLoopbackEnabled bool, opts ...SocketOption) (*RouterSocket, error) {
 	addr, err := net.ResolveUDPAddr("udp4", multicastAddress)
 	if err != nil {
 		return nil, err
 	}
 
-	conn, err := net.ListenUDP("udp4", addr)
+	conn, err := listenMulticast(ifi, addr)
 	if err != nil {
 		return nil, err
 	}
 	pc := ipv4.NewPacketConn(conn)
-
-	if err := pc.JoinGroup(ifi, addr); err != nil {
-		return nil, err
-	}
 
 	logger := newSocketOptions(opts).logger
 	// Just for logging purposes.
@@ -194,6 +191,23 @@ func ListenRouterOnInterface(ifi *net.Interface, multicastAddress string, multic
 	go serveUDPSocket(conn, nil, inbound, logger, new(atomic.Bool))
 
 	return &RouterSocket{conn, addr, inbound}, nil
+}
+
+func listenMulticast(ifi *net.Interface, addr *net.UDPAddr) (*net.UDPConn, error) {
+	// JoinGroup without an interface passes the index 0, which macOS rejects. ListenMulticastUDP
+	// joins with a socket option that lets every system choose.
+	if ifi == nil {
+		return net.ListenMulticastUDP("udp4", nil, addr)
+	}
+
+	conn, err := net.ListenUDP("udp4", addr)
+	if err != nil {
+		return nil, err
+	}
+	if err := ipv4.NewPacketConn(conn).JoinGroup(ifi, addr); err != nil {
+		return nil, err
+	}
+	return conn, nil
 }
 
 // Addr returns the multicast destination address.

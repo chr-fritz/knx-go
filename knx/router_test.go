@@ -1191,3 +1191,30 @@ func TestRouter_warnsAboutGivenUpTelegramThatWaits(t *testing.T) {
 		assertGivenUp(t, rec, "2 is sent again", 2, retain)
 	})
 }
+
+// addressForSystemInterface skips the test where the system has no interface for a multicast group,
+// for example without a route. The check uses the standard library instead of the code under test,
+// so that a defect there fails the test instead of skipping it.
+func addressForSystemInterface(t *testing.T) string {
+	t.Helper()
+
+	// The system selects a free port, so that no traffic of a real bus arrives.
+	group := &net.UDPAddr{IP: net.IPv4(239, 255, 77, 15)}
+	conn, err := net.ListenMulticastUDP("udp4", nil, group)
+	if err != nil {
+		t.Skipf("the system chooses no interface for a multicast group: %v", err)
+	}
+	_ = conn.Close()
+	return group.String()
+}
+
+func TestNewRouter_startsWithDefaultConfig(t *testing.T) {
+	router, err := NewRouter(addressForSystemInterface(t), DefaultRouterConfig)
+	if err != nil {
+		t.Fatalf("expected the system to choose an interface, got: %v", err)
+	}
+	t.Cleanup(router.Close)
+
+	router.Close()
+	awaitClosed(t, router.Inbound())
+}

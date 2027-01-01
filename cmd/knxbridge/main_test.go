@@ -23,7 +23,6 @@ import (
 
 	"github.com/chr-fritz/knx-go/knx/cemi"
 	"github.com/chr-fritz/knx-go/knx/knxnet"
-	"golang.org/x/net/ipv4"
 )
 
 const (
@@ -429,20 +428,18 @@ func TestBridge_namesRouterThatFailsToStart(t *testing.T) {
 	assertNamesSide(t, warning, "multicastAddress", multicastAddr)
 }
 
-// unusableMulticastAddress skips the test where the system opens the address. Linux refuses the
-// port to an ordinary user, macOS refuses to join without an interface.
+// unusableMulticastAddress occupies the port of the address until the test ends. Unlike a router, an
+// ordinary socket does not share its port, so that no router can open it.
 func unusableMulticastAddress(t *testing.T) string {
 	t.Helper()
 
-	group := &net.UDPAddr{IP: net.IPv4(239, 255, 77, 13), Port: 1}
-	conn, err := net.ListenUDP("udp4", group)
+	conn, err := net.ListenUDP("udp4", nil)
 	if err != nil {
-		return group.String()
+		t.Fatal(err)
 	}
-	defer func() { _ = conn.Close() }()
-	if err := ipv4.NewPacketConn(conn).JoinGroup(nil, group); err == nil {
-		t.Skip("a router starts on every multicast address")
-	}
+	t.Cleanup(func() { _ = conn.Close() })
+
+	group := &net.UDPAddr{IP: net.IPv4(239, 255, 77, 13), Port: conn.LocalAddr().(*net.UDPAddr).Port}
 	return group.String()
 }
 
