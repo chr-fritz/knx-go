@@ -5,6 +5,7 @@ package dpt
 
 import (
 	"fmt"
+	"math"
 )
 
 // DPT_7001 represents DPT 7.001 / Value 2 Ucount.
@@ -45,15 +46,36 @@ func (d DPT_7002) String() string {
 	return fmt.Sprintf("%d ms", uint16(d))
 }
 
+// packSecondsU16 encodes seconds as the nearest number of steps, limited to the range of uint16.
+func packSecondsU16(seconds float32, stepsPerSecond float64) []byte {
+	steps := math.Round(float64(seconds) * stepsPerSecond)
+
+	// NaN passes through min and max, and its conversion to an integer depends on the platform.
+	if math.IsNaN(steps) {
+		return packU16(0)
+	}
+
+	return packU16(uint16(min(max(steps, 0), math.MaxUint16)))
+}
+
 // DPT_7003 represents DPT 7.003 / Time Period 10 MSec.
-type DPT_7003 uint16
+// The value is in seconds, from 0 to 655.35 in steps of 0.01.
+type DPT_7003 float32
 
 func (d DPT_7003) Pack() []byte {
-	return packU16(uint16(d))
+	return packSecondsU16(float32(d), 100)
 }
 
 func (d *DPT_7003) Unpack(data []byte) error {
-	return unpackU16(data, (*uint16)(d))
+	var value uint16
+
+	if err := unpackU16(data, &value); err != nil {
+		return err
+	}
+
+	*d = DPT_7003(float32(value) / 100)
+
+	return nil
 }
 
 func (d DPT_7003) Unit() string {
@@ -61,18 +83,27 @@ func (d DPT_7003) Unit() string {
 }
 
 func (d DPT_7003) String() string {
-	return fmt.Sprintf("%d s", uint16(d))
+	return fmt.Sprintf("%.2f s", float32(d))
 }
 
 // DPT_7004 represents DPT 7.004 / Time Period 100 MSec.
-type DPT_7004 uint16
+// The value is in seconds, from 0 to 6553.5 in steps of 0.1.
+type DPT_7004 float32
 
 func (d DPT_7004) Pack() []byte {
-	return packU16(uint16(d))
+	return packSecondsU16(float32(d), 10)
 }
 
 func (d *DPT_7004) Unpack(data []byte) error {
-	return unpackU16(data, (*uint16)(d))
+	var value uint16
+
+	if err := unpackU16(data, &value); err != nil {
+		return err
+	}
+
+	*d = DPT_7004(float32(value) / 10)
+
+	return nil
 }
 
 func (d DPT_7004) Unit() string {
@@ -80,7 +111,7 @@ func (d DPT_7004) Unit() string {
 }
 
 func (d DPT_7004) String() string {
-	return fmt.Sprintf("%d s", uint16(d))
+	return fmt.Sprintf("%.1f s", float32(d))
 }
 
 // DPT_7005 represents DPT 7.005 / Time Period Sec.
