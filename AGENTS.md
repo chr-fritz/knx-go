@@ -46,3 +46,6 @@ Take encoding, scaling and unit from the KNX standard, not from another library.
 - Tickets for the library belong into this repository, tickets for metrics and configuration into
   `chr-fritz/knx-exporter`.
 - Commit subjects are imperative and at most 72 characters long. The body explains why.
+- AI agents MUST attribute their work. Every commit an agent wrote or helped to write ends with a
+  trailer that names the agent and its model, `Co-Authored-By: <agent and model> <email>`. Every pull
+  request description an agent wrote ends with a line that names the agent.
