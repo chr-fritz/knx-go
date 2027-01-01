@@ -74,12 +74,17 @@ type Tunnel struct {
 	sock   knxnet.Socket
 	config TunnelConfig
 
-	// Connection information
-	layer   knxnet.TunnelLayer
+	layer knxnet.TunnelLayer
+
+	// Connection information. Once the server goroutine runs, only it writes channel and control, and
+	// it holds seqMu and connMu for that. It reads them without a lock, every other goroutine needs one
+	// of the two.
+	connMu  sync.Mutex
 	channel uint8
 	control knxnet.HostInfo
 
-	// For outgoing requests
+	// For outgoing requests. seqMu guards seqNumber. Send holds it until its request is acknowledged or
+	// has failed. Lock it before connMu.
 	seqMu     sync.Mutex
 	seqNumber uint8
 	ack       chan *knxnet.TunnelRes
@@ -116,6 +121,19 @@ func (conn *Tunnel) hostInfo() (knxnet.HostInfo, error) {
 	}
 }
 
+// setConnection replaces the connection. A sender sees the new channel only with the sequence number
+// that belongs to it.
+func (conn *Tunnel) setConnection(channel uint8, control knxnet.HostInfo) {
+	conn.seqMu.Lock()
+	defer conn.seqMu.Unlock()
+	conn.connMu.Lock()
+	defer conn.connMu.Unlock()
+
+	conn.channel = channel
+	conn.control = control
+	conn.seqNumber = 0
+}
+
 // requestConn repeatedly sends a connection request through the socket until the configured
 // reponse timeout is reached or a response is received. A response that renders the gateway as busy
 // will not stop requestConn.
@@ -126,12 +144,10 @@ func (conn *Tunnel) requestConn() (err error) {
 		return err
 	}
 
-	conn.control = hostInfo
-
 	req := &knxnet.ConnReq{
 		Layer:   conn.layer,
-		Control: conn.control,
-		Tunnel:  conn.control,
+		Control: hostInfo,
+		Tunnel:  hostInfo,
 	}
 
 	// Send the initial request.
@@ -172,12 +188,7 @@ func (conn *Tunnel) requestConn() (err error) {
 				switch res.Status {
 				// Conection has been established.
 				case knxnet.NoError:
-					conn.channel = res.Channel
-
-					conn.seqMu.Lock()
-					conn.seqNumber = 0
-					conn.seqMu.Unlock()
-
+					conn.setConnection(res.Channel, hostInfo)
 					return nil
 
 				// The gateway is busy, but we don't stop yet.
@@ -238,11 +249,12 @@ func (conn *Tunnel) requestConnState(
 
 // requestDisc sends a disconnect request to the gateway.
 func (conn *Tunnel) requestDisc() error {
-	return conn.sock.Send(&knxnet.DiscReq{
-		Channel: conn.channel,
-		Status:  0,
-		Control: conn.control,
-	})
+	// seqMu would make Close wait for the acknowledgement of a pending request.
+	conn.connMu.Lock()
+	req := &knxnet.DiscReq{Channel: conn.channel, Status: 0, Control: conn.control}
+	conn.connMu.Unlock()
+
+	return conn.sock.Send(req)
 }
 
 // requestTunnel sends a tunnel request to the gateway and waits for an appropriate acknowledgement.

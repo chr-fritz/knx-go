@@ -6,6 +6,7 @@ package knx
 import (
 	"net"
 	"runtime"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -1121,4 +1122,107 @@ func TestTunnel_oldHeartbeatDoesNotAffectNewConnection(t *testing.T) {
 			return
 		}
 	}
+}
+
+func TestTunnel_sendDuringReconnectHasNoRace(t *testing.T) {
+	config := heartbeatConfig()
+	// Send does not wait for an acknowledgement over TCP.
+	config.UseTCP = true
+
+	const rounds = 10
+	for range rounds {
+		sock := newHeartbeatSocket()
+		conn := serveTunnel(config, sock, make(chan cemi.Message))
+		t.Cleanup(conn.Close)
+
+		sock.inbound <- &knxnet.DiscReq{Channel: firstChannel}
+		// Waiting for the reconnect first would order it before Send and hide the race.
+		if err := conn.Send(&cemi.UnsupportedMessage{}); err != nil {
+			t.Error(err)
+		}
+
+		receive(t, sock.connections)
+		sock.inbound <- groupIndication(secondChannel, 0)
+		receive(t, conn.Inbound())
+		conn.Close()
+	}
+}
+
+func TestTunnelClose_duringReconnectHasNoRace(t *testing.T) {
+	// The race detector finds the race of the channel number only in a few of the rounds.
+	const rounds = 300
+	for range rounds {
+		sock := newHeartbeatSocket()
+		conn := serveTunnel(heartbeatConfig(), sock, make(chan cemi.Message))
+		t.Cleanup(conn.Close)
+
+		sock.inbound <- &knxnet.DiscReq{Channel: firstChannel}
+		awaitFilled(t, sock.connections, "the tunnel does not reconnect")
+		conn.Close()
+	}
+}
+
+// A tunnelRequestSocket also records the tunnel requests and leaves them unanswered.
+type tunnelRequestSocket struct {
+	*heartbeatSocket
+	tunnelRequests chan *knxnet.TunnelReq
+}
+
+func (sock *tunnelRequestSocket) Send(request knxnet.ServicePackable) error {
+	if request, ok := request.(*knxnet.TunnelReq); ok {
+		sock.tunnelRequests <- request
+	}
+	return sock.heartbeatSocket.Send(request)
+}
+
+func TestTunnel_sendKeepsChannelAndSequenceNumberTogether(t *testing.T) {
+	config := heartbeatConfig()
+	config.ResponseTimeout = 200 * time.Millisecond
+	sock := &tunnelRequestSocket{newHeartbeatSocket(), make(chan *knxnet.TunnelReq, 10)}
+	conn := serveTunnel(config, sock, make(chan cemi.Message))
+	t.Cleanup(conn.Close)
+	var senders sync.WaitGroup
+	send := func() { _ = conn.Send(&cemi.UnsupportedMessage{}) }
+
+	// An acknowledged request makes the next sequence number differ from that of a new connection.
+	senders.Go(func() {
+		if err := conn.Send(&cemi.UnsupportedMessage{}); err != nil {
+			t.Error(err)
+		}
+	})
+	receive(t, sock.tunnelRequests)
+	sock.inbound <- &knxnet.TunnelRes{Channel: firstChannel, SeqNumber: 0}
+	senders.Wait()
+
+	// The second of these requests has to wait until the first one has timed out. The reconnect happens
+	// in between.
+	senders.Go(send)
+	request := receive(t, sock.tunnelRequests)
+	if request.Channel != firstChannel || request.SeqNumber != 1 {
+		t.Errorf("expected channel %d with sequence number 1 before the reconnect, got channel %d with %d",
+			firstChannel, request.Channel, request.SeqNumber)
+	}
+	senders.Go(send)
+	time.Sleep(config.ResponseTimeout / 4)
+	sock.inbound <- &knxnet.DiscReq{Channel: firstChannel}
+	senders.Wait()
+
+	receive(t, sock.connections)
+	sock.inbound <- groupIndication(secondChannel, 0)
+	receive(t, conn.Inbound())
+	for range len(sock.tunnelRequests) {
+		request := <-sock.tunnelRequests
+		if request.Channel == secondChannel && request.SeqNumber != 0 {
+			t.Errorf("the first request on the new channel has the old sequence number %d", request.SeqNumber)
+		}
+	}
+
+	// The waiting request may have used the old channel, so that only this one is sure to use the new one.
+	senders.Go(send)
+	request = receive(t, sock.tunnelRequests)
+	if request.Channel != secondChannel || request.SeqNumber != 0 {
+		t.Errorf("expected channel %d with sequence number 0 after the reconnect, got channel %d with %d",
+			secondChannel, request.Channel, request.SeqNumber)
+	}
+	senders.Wait()
 }
