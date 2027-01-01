@@ -8,6 +8,8 @@ Contributions are welcome from people who use knx-go, directly or through an app
 Report bugs and requests in the [issues](https://github.com/chr-fritz/knx-go/issues). Say how you use
 the library and, for a bug, which KNX device or gateway is involved.
 
+Automated issues from people who do not use the library are closed, even if the finding is correct.
+
 ## Pull requests
 
 - Say in the description how you use knx-go and how the change helps you.
@@ -22,7 +24,9 @@ about it.
 ## AI agents
 
 You may use AI agents, but you MUST say so. Add a `Co-Authored-By` trailer with the agent and its model
-to every commit it wrote or helped to write, and name the agent at the end of the pull request
-description. You are responsible for the change: read it, understand it and answer the review yourself.
+to every commit it wrote or helped to write, and name the agent at the end of the description of every
+pull request and every issue it found, wrote or helped to write.
 
-Pull requests without this attribution are not merged.
+You are responsible for what you submit: read it, understand it and answer questions yourself.
+
+Pull requests without this attribution are not merged, and issues without it are closed.
