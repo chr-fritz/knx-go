@@ -193,13 +193,12 @@ func (conn *Tunnel) requestConn() (err error) {
 	}
 }
 
-// requestConnState periodically sends a connection state request to the gateway until it has
+// requestConnState periodically sends the connection state request to the gateway until it has
 // received a response or the response timeout is reached.
 func (conn *Tunnel) requestConnState(
+	req *knxnet.ConnStateReq,
 	heartbeat <-chan knxnet.ErrCode,
 ) (knxnet.ErrCode, error) {
-	req := &knxnet.ConnStateReq{Channel: conn.channel, Status: 0, Control: conn.control}
-
 	// Send first connection state request
 	err := conn.sock.Send(req)
 	if err != nil {
@@ -323,11 +322,12 @@ func (conn *Tunnel) requestTunnel(data cemi.Message) error {
 
 // performHeartbeat uses requestConnState to determine if the gateway is still alive.
 func (conn *Tunnel) performHeartbeat(
+	req *knxnet.ConnStateReq,
 	heartbeat <-chan knxnet.ErrCode,
 	timeout chan<- error,
 ) {
 	// Request the connction state.
-	state, err := conn.requestConnState(heartbeat)
+	state, err := conn.requestConnState(req, heartbeat)
 	if err == nil && state != knxnet.NoError {
 		err = state
 	}
@@ -504,7 +504,9 @@ func (conn *Tunnel) process() error {
 
 		// Heartbeat check is due.
 		case <-heartbeatInterval.C:
-			go conn.performHeartbeat(heartbeat, timeout)
+			// A reconnect changes the channel and the address while the heartbeat still runs.
+			req := &knxnet.ConnStateReq{Channel: conn.channel, Status: 0, Control: conn.control}
+			go conn.performHeartbeat(req, heartbeat, timeout)
 
 		// A message has been received or the channel is closed.
 		case msg, open := <-conn.sock.Inbound():

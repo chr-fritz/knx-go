@@ -4,7 +4,10 @@
 package knx
 
 import (
+	"net"
+	"runtime"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/chr-fritz/knx-go/knx/cemi"
@@ -358,7 +361,7 @@ func TestTunnelConn_requestState(t *testing.T) {
 
 		conn := makeTunnelConn(client, DefaultTunnelConfig, 1)
 
-		_, err := conn.requestConnState(make(chan knxnet.ErrCode))
+		_, err := conn.requestConnState(&knxnet.ConnStateReq{Channel: 1}, make(chan knxnet.ErrCode))
 		if err == nil {
 			t.Fatal("Should not succeed")
 		}
@@ -374,7 +377,7 @@ func TestTunnelConn_requestState(t *testing.T) {
 
 		conn := makeTunnelConn(client, config, 1)
 
-		_, err := conn.requestConnState(make(chan knxnet.ErrCode))
+		_, err := conn.requestConnState(&knxnet.ConnStateReq{Channel: 1}, make(chan knxnet.ErrCode))
 		if err != errResponseTimeout {
 			t.Fatalf("Expected error %v, got %v", errResponseTimeout, err)
 		}
@@ -402,7 +405,7 @@ func TestTunnelConn_requestState(t *testing.T) {
 
 			conn := makeTunnelConn(client, config, 1)
 
-			_, err := conn.requestConnState(make(chan knxnet.ErrCode))
+			_, err := conn.requestConnState(&knxnet.ConnStateReq{Channel: 1}, make(chan knxnet.ErrCode))
 			if err == nil {
 				t.Fatal("Should not succeed")
 			}
@@ -448,7 +451,7 @@ func TestTunnelConn_requestState(t *testing.T) {
 
 			conn := makeTunnelConn(client, config, channel)
 
-			state, err := conn.requestConnState(heartbeat)
+			state, err := conn.requestConnState(&knxnet.ConnStateReq{Channel: channel}, heartbeat)
 
 			if err != nil {
 				t.Fatal(err)
@@ -470,7 +473,7 @@ func TestTunnelConn_requestState(t *testing.T) {
 
 		conn := makeTunnelConn(client, DefaultTunnelConfig, 1)
 
-		_, err := conn.requestConnState(heartbeat)
+		_, err := conn.requestConnState(&knxnet.ConnStateReq{Channel: 1}, heartbeat)
 		if err == nil {
 			t.Fatal("Should not succeed")
 		}
@@ -510,7 +513,7 @@ func TestTunnelConn_requestState(t *testing.T) {
 
 			conn := makeTunnelConn(client, DefaultTunnelConfig, channel)
 
-			state, err := conn.requestConnState(heartbeat)
+			state, err := conn.requestConnState(&knxnet.ConnStateReq{Channel: channel}, heartbeat)
 
 			if err != nil {
 				t.Fatal(err)
@@ -556,7 +559,7 @@ func TestTunnelConn_requestState(t *testing.T) {
 
 			conn := makeTunnelConn(client, DefaultTunnelConfig, channel)
 
-			state, err := conn.requestConnState(heartbeat)
+			state, err := conn.requestConnState(&knxnet.ConnStateReq{Channel: channel}, heartbeat)
 
 			if err != nil {
 				t.Fatal(err)
@@ -995,4 +998,127 @@ func TestTunnel_reconnectsAfterUnrequestedDisconnectResponse(t *testing.T) {
 
 	gw.send(t, groupIndication(secondChannel, 0))
 	receive(t, conn.Inbound())
+}
+
+// A heartbeatSocket accepts every reconnect and leaves every heartbeat unanswered. What a heartbeat
+// sends never reaches the worker of the tunnel, because that would order the two and hide a data race
+// between them from the race detector.
+type heartbeatSocket struct {
+	inbound     chan knxnet.Service
+	heartbeats  chan uint8
+	connections chan struct{}
+}
+
+func newHeartbeatSocket() *heartbeatSocket {
+	return &heartbeatSocket{
+		inbound:     make(chan knxnet.Service, 10),
+		heartbeats:  make(chan uint8, 100),
+		connections: make(chan struct{}, 10),
+	}
+}
+
+func (sock *heartbeatSocket) Send(request knxnet.ServicePackable) error {
+	switch request := request.(type) {
+	case *knxnet.ConnReq:
+		sock.inbound <- new(acceptedConnection(secondChannel))
+		sock.connections <- struct{}{}
+
+	case *knxnet.ConnStateReq:
+		sock.heartbeats <- request.Channel
+	}
+	return nil
+}
+
+func (sock *heartbeatSocket) Inbound() <-chan knxnet.Service {
+	return sock.inbound
+}
+
+func (sock *heartbeatSocket) Close() error {
+	return nil
+}
+
+func (sock *heartbeatSocket) LocalAddr() net.Addr {
+	return &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)}
+}
+
+// heartbeatConfig keeps the response timeout of a heartbeat out of the tests, because a timer that
+// fires also orders goroutines for the race detector.
+func heartbeatConfig() TunnelConfig {
+	config := quietConfig(nil)
+	config.HeartbeatInterval = time.Second
+	return config
+}
+
+// awaitFilled waits until the buffered channel holds a value. Receiving the value instead would order its
+// sender before the test and hide a data race between them from the race detector.
+func awaitFilled[T any](t *testing.T, ch <-chan T, failure string) {
+	t.Helper()
+
+	for start := time.Now(); len(ch) == 0; {
+		if time.Since(start) > logTimeout {
+			t.Fatal(failure)
+		}
+		time.Sleep(time.Microsecond)
+	}
+}
+
+// Only the race detector can fail this test for the data race. A synctest bubble hides the race of the
+// channel number from it.
+func TestTunnel_heartbeatDuringReconnectHasNoRace(t *testing.T) {
+	config := heartbeatConfig()
+	config.HeartbeatInterval = 10 * time.Millisecond
+
+	// The race detector keeps only the latest accesses, so that it can miss the race in a single round.
+	const rounds = 10
+	for range rounds {
+		sock := newHeartbeatSocket()
+		conn := serveTunnel(config, sock, make(chan cemi.Message))
+		t.Cleanup(conn.Close)
+
+		awaitFilled(t, sock.heartbeats, "the tunnel sends no heartbeat")
+		sock.inbound <- &knxnet.DiscReq{Channel: firstChannel}
+		receive(t, sock.connections)
+		sock.inbound <- groupIndication(secondChannel, 0)
+		receive(t, conn.Inbound())
+
+		if channel := receive(t, sock.heartbeats); channel != firstChannel {
+			t.Errorf("expected a heartbeat of channel %d before the reconnect, got %d", firstChannel, channel)
+		}
+		conn.Close()
+	}
+}
+
+func TestTunnel_oldHeartbeatDoesNotAffectNewConnection(t *testing.T) {
+	// On one processor a new heartbeat often has to wait until the worker has reconnected.
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
+
+	// The scheduler decides in each round whether the heartbeat or the reconnect comes first.
+	const rounds = 200
+	for range rounds {
+		synctest.Test(t, func(t *testing.T) {
+			config := heartbeatConfig()
+			sock := newHeartbeatSocket()
+			conn := serveTunnel(config, sock, make(chan cemi.Message))
+			defer conn.Close()
+
+			// The heartbeat and the disconnect request are due at the same time.
+			time.Sleep(config.HeartbeatInterval)
+			sock.inbound <- &knxnet.DiscReq{Channel: firstChannel}
+			// The first heartbeat of the new connection is not due yet.
+			time.Sleep(config.HeartbeatInterval / 2)
+			synctest.Wait()
+
+			if connections := len(sock.connections); connections != 1 {
+				t.Errorf("expected one reconnect, got %d", connections)
+			}
+			for range len(sock.heartbeats) {
+				if channel := <-sock.heartbeats; channel != firstChannel {
+					t.Errorf("the heartbeat of channel %d asked for the state of channel %d", firstChannel, channel)
+				}
+			}
+		})
+		if t.Failed() {
+			return
+		}
+	}
 }
