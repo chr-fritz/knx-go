@@ -622,3 +622,14 @@ func TestDPT_9029(t *testing.T) {
 		}
 	}
 }
+
+func TestDPT_9023_Unit(t *testing.T) {
+	value := DPT_9023(1.5)
+
+	if got, want := value.Unit(), "K/%"; got != want {
+		t.Errorf("Unit() = %q, want %q", got, want)
+	}
+	if got, want := value.String(), "1.50 K/%"; got != want {
+		t.Errorf("String() = %q, want %q", got, want)
+	}
+}

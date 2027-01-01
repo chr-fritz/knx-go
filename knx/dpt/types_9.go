@@ -509,7 +509,7 @@ func (d *DPT_9023) Unpack(data []byte) error {
 }
 
 func (d DPT_9023) Unit() string {
-	return "K/%%"
+	return "K/%"
 }
 
 func (d DPT_9023) String() string {

@@ -115,7 +115,7 @@ func TestDPT_7005(t *testing.T) {
 	}
 }
 
-// Test DPT 7.006 (m) with values within range
+// Test DPT 7.006 (min) with values within range
 func TestDPT_7006(t *testing.T) {
 	var buf []byte
 	var src, dst DPT_7006
@@ -238,5 +238,16 @@ func TestDPT_7013(t *testing.T) {
 		if uint16(dst) != value {
 			t.Errorf("Value \"%s\" after pack/unpack different from Original value. Was \"%v\"", dst, value)
 		}
+	}
+}
+
+func TestDPT_7006_Unit(t *testing.T) {
+	value := DPT_7006(90)
+
+	if got, want := value.Unit(), "min"; got != want {
+		t.Errorf("Unit() = %q, want %q", got, want)
+	}
+	if got, want := value.String(), "90 min"; got != want {
+		t.Errorf("String() = %q, want %q", got, want)
 	}
 }

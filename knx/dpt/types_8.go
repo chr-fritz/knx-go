@@ -45,7 +45,7 @@ func (d DPT_8002) String() string {
 	return fmt.Sprintf("%d ms", int16(d))
 }
 
-// DPT_8003 represents DPT 8.003 / delta time ms (range -327.68 s ... 327.67 s)
+// DPT_8003 represents DPT 8.003 / delta time in seconds, in steps of 10 ms (range -327.68 s ... 327.67 s)
 type DPT_8003 float32
 
 func (d DPT_8003) Pack() []byte {
@@ -65,14 +65,14 @@ func (d *DPT_8003) Unpack(data []byte) error {
 }
 
 func (d DPT_8003) Unit() string {
-	return "ms"
+	return "s"
 }
 
 func (d DPT_8003) String() string {
-	return fmt.Sprintf("%f ms", d)
+	return fmt.Sprintf("%f s", d)
 }
 
-// DPT_8004 represents DPT 8.004 / delta time ms (range -3276.8 s ... 3276.7 s)
+// DPT_8004 represents DPT 8.004 / delta time in seconds, in steps of 100 ms (range -3276.8 s ... 3276.7 s)
 type DPT_8004 float32
 
 func (d DPT_8004) Pack() []byte {
@@ -92,11 +92,11 @@ func (d *DPT_8004) Unpack(data []byte) error {
 }
 
 func (d DPT_8004) Unit() string {
-	return "ms"
+	return "s"
 }
 
 func (d DPT_8004) String() string {
-	return fmt.Sprintf("%f ms", d)
+	return fmt.Sprintf("%f s", d)
 }
 
 // DPT_8005 represents DPT 8.005 / delta time seconds

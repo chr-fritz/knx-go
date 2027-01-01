@@ -114,11 +114,11 @@ func (d *DPT_7006) Unpack(data []byte) error {
 }
 
 func (d DPT_7006) Unit() string {
-	return "m"
+	return "min"
 }
 
 func (d DPT_7006) String() string {
-	return fmt.Sprintf("%d m", uint16(d))
+	return fmt.Sprintf("%d min", uint16(d))
 }
 
 // DPT_7007 represents DPT 7.007 / Time Period Hrs.

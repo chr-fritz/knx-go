@@ -8,6 +8,7 @@ import (
 
 	"math"
 	"math/rand"
+	"strings"
 )
 
 // Test DPT 8.001 with values within range
@@ -203,5 +204,29 @@ func TestDPT_8011(t *testing.T) {
 		if int16(dst) != value {
 			t.Errorf("Value \"%s\" after pack/unpack different from Original value. Was \"%v\"", dst, value)
 		}
+	}
+}
+
+func TestDPT_8003_Unit(t *testing.T) {
+	value := DPT_8003(1.5)
+
+	if got, want := value.Unit(), "s"; got != want {
+		t.Errorf("Unit() = %q, want %q", got, want)
+	}
+	// Only the unit is specified, not the number of decimals.
+	if got, want := value.String(), " s"; !strings.HasSuffix(got, want) {
+		t.Errorf("String() = %q, want suffix %q", got, want)
+	}
+}
+
+func TestDPT_8004_Unit(t *testing.T) {
+	value := DPT_8004(1.5)
+
+	if got, want := value.Unit(), "s"; got != want {
+		t.Errorf("Unit() = %q, want %q", got, want)
+	}
+	// Only the unit is specified, not the number of decimals.
+	if got, want := value.String(), " s"; !strings.HasSuffix(got, want) {
+		t.Errorf("String() = %q, want suffix %q", got, want)
 	}
 }
