@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"math/rand"
 	"net"
+	"slices"
 	"sync"
 	"time"
 
@@ -91,21 +92,71 @@ func (router *Router) resendLost(count uint16) {
 	go router.sendMultiple(messages)
 }
 
-// pushInbound sends the message through the inbound channel. If the sending blocks, it will launch
-// a goroutine which will do the sending.
-func (router *Router) pushInbound(msg cemi.Message) {
-	select {
-	case router.inbound <- msg:
+// maxWaitingTelegrams bounds the memory that an application which reads too slowly can cost.
+const maxWaitingTelegrams = 1024
 
-	default:
-		go func() {
-			// Since this goroutine decouples from the server goroutine, it might try to send when
-			// the server closed the inbound channel. Sending to a closed channel will panic. But we
-			// don't care, because cool guys don't look at explosions.
-			defer func() { recover() }()
-			router.inbound <- msg
-		}()
+// An inboundQueue holds the telegrams that the application has not read yet. Only the worker of the
+// router uses it, so that neither the order nor the limit depends on the scheduling of goroutines.
+type inboundQueue struct {
+	out     chan<- cemi.Message
+	logger  *slog.Logger
+	waiting []cemi.Message
+	dropped int
+}
+
+// receive hands waiting telegrams to the application until the next service arrives. It returns
+// false once the socket is closed.
+func (queue *inboundQueue) receive(services <-chan knxnet.Service) (knxnet.Service, bool) {
+	for {
+		out, oldest := queue.next()
+		select {
+		case srv, open := <-services:
+			return srv, open
+		case out <- oldest:
+			queue.removeOldest()
+			if len(queue.waiting) == 0 {
+				queue.endLoss()
+			}
+		}
 	}
+}
+
+// next returns a nil channel if no telegram waits, because sending to it is never selected.
+func (queue *inboundQueue) next() (chan<- cemi.Message, cemi.Message) {
+	if len(queue.waiting) == 0 {
+		return nil, nil
+	}
+	return queue.out, queue.waiting[0]
+}
+
+func (queue *inboundQueue) push(msg cemi.Message) {
+	if len(queue.waiting) == maxWaitingTelegrams {
+		queue.dropOldest()
+	}
+	queue.waiting = append(queue.waiting, msg)
+}
+
+func (queue *inboundQueue) dropOldest() {
+	if queue.dropped == 0 {
+		queue.logger.Warn("application reads too slowly, dropping the oldest telegrams",
+			"limit", maxWaitingTelegrams)
+	}
+	queue.removeOldest()
+	queue.dropped++
+}
+
+func (queue *inboundQueue) removeOldest() {
+	queue.waiting = slices.Delete(queue.waiting, 0, 1)
+}
+
+// endLoss is not called as soon as there is room again, because a queue that stays close to the
+// limit would then log a warning for almost every telegram.
+func (queue *inboundQueue) endLoss() {
+	if queue.dropped == 0 {
+		return
+	}
+	queue.logger.Warn("dropping of telegrams ended", "dropped", queue.dropped)
+	queue.dropped = 0
 }
 
 const maxWaitTime = 50 * time.Millisecond
@@ -118,11 +169,18 @@ func (router *Router) serve() {
 
 	defer close(router.inbound)
 
-	for msg := range router.sock.Inbound() {
+	queue := inboundQueue{out: router.inbound, logger: logger}
+	defer queue.endLoss()
+
+	for {
+		msg, open := queue.receive(router.sock.Inbound())
+		if !open {
+			return
+		}
+
 		switch msg := msg.(type) {
 		case *knxnet.RoutingInd:
-			// Try to push it to the client without blocking this goroutine too long.
-			router.pushInbound(msg.Payload)
+			queue.push(msg.Payload)
 
 		case *knxnet.RoutingBusy:
 			var trandom time.Duration
@@ -217,6 +275,12 @@ func (router *Router) Send(data cemi.Message) (err error) {
 
 // Inbound returns the channel which transmits incoming data. The channel will be closed when the
 // underlying Socket closes its inbound channel (which happens on read errors or upon closing it).
+//
+// Telegrams arrive in the order in which they were received. Up to 1024 of them wait for an
+// application that reads slowly. Beyond that the oldest waiting telegram is dropped. The Logger of
+// the RouterConfig receives a warning when dropping starts, and one with the number of dropped
+// telegrams when none waits any more or the socket closes. Telegrams that still wait when the
+// socket closes are discarded.
 func (router *Router) Inbound() <-chan cemi.Message {
 	return router.inbound
 }
@@ -250,6 +314,7 @@ func (gr *GroupRouter) Send(event GroupEvent) error {
 }
 
 // Inbound returns the channel on which group communication can be received.
+// Order and limit are those of Router.Inbound.
 func (gr *GroupRouter) Inbound() <-chan GroupEvent {
 	return gr.inbound
 }
