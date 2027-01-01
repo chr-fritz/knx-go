@@ -8,7 +8,8 @@ networks.
 
 This is a maintained fork of [vapourismo/knx-go](https://github.com/vapourismo/knx-go), which is no
 longer maintained. To switch, replace the import path `github.com/vapourismo/knx-go` with
-`github.com/chr-fritz/knx-go`. Please report bugs and requests in the
+`github.com/chr-fritz/knx-go`, and the global logger of `knx/util` with the `Logger` of
+`knx.TunnelConfig` or `knx.RouterConfig`. Please report bugs and requests in the
 [issues of this repository](https://github.com/chr-fritz/knx-go/issues).
 
 ## Packages
@@ -41,21 +42,21 @@ package main
 
 import (
 	"log"
+	"log/slog"
 	"os"
 
 	"github.com/chr-fritz/knx-go/knx"
 	"github.com/chr-fritz/knx-go/knx/cemi"
 	"github.com/chr-fritz/knx-go/knx/dpt"
-	"github.com/chr-fritz/knx-go/knx/util"
 )
 
 func main() {
-	// Setup logger for auxiliary logging. This enables us to see log messages from internal
-	// routines.
-	util.Logger = log.New(os.Stdout, "", log.LstdFlags)
+	// Without a Logger, nothing is logged.
+	config := knx.DefaultTunnelConfig
+	config.Logger = slog.New(slog.NewTextHandler(os.Stdout, nil))
 
 	// Connect to the gateway.
-	client, err := knx.NewGroupTunnel("10.0.0.7:3671", knx.DefaultTunnelConfig)
+	client, err := knx.NewGroupTunnel("10.0.0.7:3671", config)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -82,7 +83,7 @@ func main() {
 			continue
 		}
 
-		util.Logger.Printf("%+v: %v", msg, temp)
+		log.Printf("%+v: %v", msg, temp)
 	}
 }
 ```
@@ -90,13 +91,15 @@ func main() {
 In case you want to access a KNXnet/IP router instead of a gateway, simply replace
 
 ```go
-client, err := knx.NewGroupTunnel("10.0.0.7:3671", knx.DefaultTunnelConfig)
+config := knx.DefaultTunnelConfig
+client, err := knx.NewGroupTunnel("10.0.0.7:3671", config)
 ```
 
 with
 
 ```go
-client, err := knx.NewGroupRouter("224.0.23.12:3671", knx.DefaultRouterConfig)
+config := knx.DefaultRouterConfig
+client, err := knx.NewGroupRouter("224.0.23.12:3671", config)
 ```
 
 ### KNXnet/IP CEMI Client
@@ -128,26 +131,20 @@ package main
 
 import (
 	"log"
-	"os"
 	"time"
 
 	"github.com/kr/pretty"
 
 	"github.com/chr-fritz/knx-go/knx"
-	"github.com/chr-fritz/knx-go/knx/util"
 )
 
 func main() {
-	// Setup logger for auxiliary logging. This enables us to see log messages from internal
-	// routines.
-	util.Logger = log.New(os.Stdout, "", log.LstdFlags)
-
 	servers, err := knx.Discover("224.0.23.12:3671", time.Millisecond*750)
 	if err != nil {
 		log.Fatal(err)
 	}
 
-	util.Logger.Printf("%# v", pretty.Formatter(servers))
+	log.Printf("%# v", pretty.Formatter(servers))
 }
 ```
 
@@ -160,24 +157,20 @@ package main
 
 import (
 	"log"
-	"os"
 	"time"
 
 	"github.com/kr/pretty"
 
 	"github.com/chr-fritz/knx-go/knx"
-	"github.com/chr-fritz/knx-go/knx/util"
 )
 
 func main() {
-	util.Logger = log.New(os.Stdout, "", log.LstdFlags)
-
 	// Describe KNXnet/IP server at given address and default port
 	servers, err := knx.DescribeTunnel("192.168.1.254:3671", time.Millisecond*750)
 	if err != nil {
 		log.Fatal(err)
 	}
 
-	util.Logger.Printf("%# v", pretty.Formatter(servers))
+	log.Printf("%# v", pretty.Formatter(servers))
 }
 ```

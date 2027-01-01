@@ -6,7 +6,7 @@ package main
 import (
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"net"
 	"os"
 	"time"
@@ -14,7 +14,6 @@ import (
 	"github.com/chr-fritz/knx-go/knx"
 	"github.com/chr-fritz/knx-go/knx/cemi"
 	"github.com/chr-fritz/knx-go/knx/knxnet"
-	"github.com/chr-fritz/knx-go/knx/util"
 )
 
 type relay interface {
@@ -50,24 +49,23 @@ func main() {
 		return
 	}
 
-	logger := log.New(os.Stdout, "", log.LstdFlags)
-	util.Logger = logger
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelDebug}))
 
 	gatewayAddr := os.Args[1]
 	otherAddr := os.Args[2]
 
 	// Loop for ever. Failures don't matter, we'll always retry.
 	for {
-		br, err := newBridge(gatewayAddr, otherAddr)
+		br, err := newBridge(gatewayAddr, otherAddr, logger)
 		if err != nil {
-			logger.Printf("Error while creating: %v\n", err)
+			warnAboutSide(logger, "bridge creation failed", err)
 
 			time.Sleep(time.Second)
 			continue
 		}
 
 		err = br.serve()
-		logger.Printf("Server terminated with error: %v\n", err)
+		warnAboutSide(logger, "bridge terminated", err)
 
 		br.close()
 
@@ -75,16 +73,48 @@ func main() {
 	}
 }
 
-type bridge struct {
-	tunnel *knx.Tunnel
-	other  relay
+var errInboundClosed = errors.New("inbound channel closed")
+
+// A sideError is the failure of one side of the bridge.
+type sideError struct {
+	side  slog.Attr
+	cause error
 }
 
-func newBridge(gatewayAddr, otherAddr string) (*bridge, error) {
+func (err *sideError) Error() string {
+	return fmt.Sprintf("%v: %v", err.side, err.cause)
+}
+
+func (err *sideError) Unwrap() error {
+	return err.cause
+}
+
+func warnAboutSide(logger *slog.Logger, message string, err error) {
+	if failed, ok := errors.AsType[*sideError](err); ok {
+		logger.Warn(message, failed.side, "reason", failed.cause)
+		return
+	}
+	logger.Warn(message, "reason", err)
+}
+
+type bridge struct {
+	gatewaySide slog.Attr
+	tunnel      *knx.Tunnel
+	otherSide   slog.Attr
+	other       relay
+	logger      *slog.Logger
+}
+
+func newBridge(gatewayAddr, otherAddr string, logger *slog.Logger) (*bridge, error) {
+	tunnelConfig := knx.DefaultTunnelConfig
+	tunnelConfig.Logger = logger
+	gatewaySide := slog.String("server", gatewayAddr)
+	otherSide := slog.String("server", otherAddr)
+
 	// Instantiate tunnel connection.
-	tunnel, err := knx.NewTunnel(gatewayAddr, knxnet.TunnelLayerData, knx.DefaultTunnelConfig)
+	tunnel, err := knx.NewTunnel(gatewayAddr, knxnet.TunnelLayerData, tunnelConfig)
 	if err != nil {
-		return nil, err
+		return nil, &sideError{gatewaySide, err}
 	}
 
 	var other relay
@@ -92,30 +122,33 @@ func newBridge(gatewayAddr, otherAddr string) (*bridge, error) {
 	addr, err := net.ResolveUDPAddr("udp4", otherAddr)
 	if err != nil {
 		tunnel.Close()
-		return nil, err
+		return nil, &sideError{otherSide, err}
 	}
 
 	if addr.IP.IsMulticast() {
+		otherSide = slog.String("multicastAddress", otherAddr)
 		// Instantiate routing facilities. MulticastLoopback is disabled by default.
-		router, err := knx.NewRouter(otherAddr, knx.DefaultRouterConfig)
+		routerConfig := knx.DefaultRouterConfig
+		routerConfig.Logger = logger
+		router, err := knx.NewRouter(otherAddr, routerConfig)
 		if err != nil {
 			tunnel.Close()
-			return nil, err
+			return nil, &sideError{otherSide, err}
 		}
 
 		other = indRelay{router}
 	} else {
 		// Instantiate tunnel connection.
-		otherTunnel, err := knx.NewTunnel(otherAddr, knxnet.TunnelLayerData, knx.DefaultTunnelConfig)
+		otherTunnel, err := knx.NewTunnel(otherAddr, knxnet.TunnelLayerData, tunnelConfig)
 		if err != nil {
 			tunnel.Close()
-			return nil, err
+			return nil, &sideError{otherSide, err}
 		}
 
 		other = reqRelay{otherTunnel}
 	}
 
-	return &bridge{tunnel, other}, nil
+	return &bridge{gatewaySide, tunnel, otherSide, other, logger}, nil
 }
 
 func (br *bridge) serve() error {
@@ -124,30 +157,38 @@ func (br *bridge) serve() error {
 		// Receive message from gateway.
 		case msg, open := <-br.tunnel.Inbound():
 			if !open {
-				return errors.New("tunnel channel closed")
+				return &sideError{br.gatewaySide, errInboundClosed}
 			}
 
 			if ind, ok := msg.(*cemi.LDataInd); ok {
-				util.Log(br, "%+v", ind)
+				br.logRelay(ind.LData)
 				if err := br.other.relay(ind.LData); err != nil {
-					return err
+					return &sideError{br.otherSide, err}
 				}
 			}
 
 		// Receive message from router.
 		case msg, open := <-br.other.Inbound():
 			if !open {
-				return errors.New("router channel closed")
+				return &sideError{br.otherSide, errInboundClosed}
 			}
 
 			if ind, ok := msg.(*cemi.LDataInd); ok {
-				util.Log(br, "%+v", ind)
+				br.logRelay(ind.LData)
 				if err := br.tunnel.Send(&cemi.LDataReq{LData: ind.LData}); err != nil {
-					return err
+					return &sideError{br.gatewaySide, err}
 				}
 			}
 		}
 	}
+}
+
+func (br *bridge) logRelay(data cemi.LData) {
+	var destination fmt.Stringer = cemi.IndividualAddr(data.Destination)
+	if data.Control2.IsGroupAddr() {
+		destination = cemi.GroupAddr(data.Destination)
+	}
+	br.logger.Debug("relaying telegram", "source", data.Source, "destination", destination)
 }
 
 func (br *bridge) close() {
