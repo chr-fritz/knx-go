@@ -23,17 +23,45 @@ func abs(x float32) float32 {
 	return x
 }
 
+// get_float_quantization_error returns the distance between two steps at the value.
 func get_float_quantization_error(value, resolution float32, mantis int) float32 {
-	// Calculate the exponent for the value given the mantis and value resolution
-	value_m := value / (resolution * float32(mantis))
-	value_exp := math.Ceil(math.Log2(float64(value_m)))
+	// The two's complement of the mantissa reaches one step further below zero.
+	if value < 0 {
+		mantis++
+	}
 
-	// Calculate the worst quantization error by assuming the
-	// mantis to be off by one
-	q := math.Pow(2, value_exp)
+	value_m := abs(value) / (resolution * float32(mantis))
 
-	// Scale back the quantization error with the given resolution
-	return float32(q) / resolution
+	// The exponent is never negative, so small values have the full resolution.
+	value_exp := max(math.Ceil(math.Log2(float64(value_m))), 0)
+
+	return float32(math.Pow(2, value_exp)) * resolution
+}
+
+func Test_get_float_quantization_error(t *testing.T) {
+	tests := []struct {
+		value float32
+		step  float32
+	}{
+		{-671088.64, 327.68},
+		{-670000, 327.68},
+		{-100, 0.08},
+		{-20.6, 0.02},
+		{-20.48, 0.01},
+		{-1, 0.01},
+		{0, 0.01},
+		{0.004, 0.01},
+		{1, 0.01},
+		{20.4, 0.01},
+		{20.6, 0.02},
+		{100, 0.08},
+		{670000, 327.68},
+	}
+	for _, tt := range tests {
+		t.Run(fmt.Sprint(tt.value), func(t *testing.T) {
+			assert.InEpsilon(t, tt.step, get_float_quantization_error(tt.value, 0.01, 2047), 1e-6)
+		})
+	}
 }
 
 // datapointSpec describes a datapoint type as the KNX standard defines it. The
