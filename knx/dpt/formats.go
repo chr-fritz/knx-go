@@ -249,3 +249,19 @@ func unpackV32(data []byte, i *int32) error {
 
 	return nil
 }
+
+func packV64(i int64) []byte {
+	buffer := make([]byte, 9)
+	binary.BigEndian.PutUint64(buffer[1:], uint64(i))
+	return buffer
+}
+
+func unpackV64(data []byte, i *int64) error {
+	if len(data) != 9 {
+		return ErrInvalidLength
+	}
+
+	*i = int64(binary.BigEndian.Uint64(data[1:]))
+
+	return nil
+}

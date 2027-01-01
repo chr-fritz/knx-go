@@ -227,6 +227,11 @@ var dptTypes = map[string]Datapoint{
 	// 28.xxx
 	"28.001": new(DPT_28001),
 
+	// 29.xxx
+	"29.010": new(DPT_29010),
+	"29.011": new(DPT_29011),
+	"29.012": new(DPT_29012),
+
 	// 232.xxx
 	"232.600": new(DPT_232600),
 
