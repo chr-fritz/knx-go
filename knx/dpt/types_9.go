@@ -16,8 +16,8 @@ type DPT_9001 float32
 func (d DPT_9001) Pack() []byte {
 	if d <= -273 {
 		return packF16(-273)
-	} else if d >= 670760 {
-		return packF16(670760)
+	} else if d >= maxF16Value {
+		return packF16(maxF16Value)
 	} else {
 		return packF16(float32(d))
 	}
@@ -50,10 +50,10 @@ func (d DPT_9001) String() string {
 type DPT_9002 float32
 
 func (d DPT_9002) Pack() []byte {
-	if d <= -670760 {
-		return packF16(-670760)
-	} else if d >= 670760 {
-		return packF16(670760)
+	if d <= -maxF16Value {
+		return packF16(-maxF16Value)
+	} else if d >= maxF16Value {
+		return packF16(maxF16Value)
 	} else {
 		return packF16(float32(d))
 	}
@@ -86,10 +86,10 @@ func (d DPT_9002) String() string {
 type DPT_9003 float32
 
 func (d DPT_9003) Pack() []byte {
-	if d <= -670760 {
-		return packF16(-670760)
-	} else if d >= 670760 {
-		return packF16(670760)
+	if d <= -maxF16Value {
+		return packF16(-maxF16Value)
+	} else if d >= maxF16Value {
+		return packF16(maxF16Value)
 	} else {
 		return packF16(float32(d))
 	}
@@ -124,8 +124,8 @@ type DPT_9004 float32
 func (d DPT_9004) Pack() []byte {
 	if d <= 0 {
 		return packF16(0)
-	} else if d >= 670760 {
-		return packF16(670760)
+	} else if d >= maxF16Value {
+		return packF16(maxF16Value)
 	} else {
 		return packF16(float32(d))
 	}
@@ -160,8 +160,8 @@ type DPT_9005 float32
 func (d DPT_9005) Pack() []byte {
 	if d <= 0 {
 		return packF16(0)
-	} else if d >= 670760 {
-		return packF16(670760)
+	} else if d >= maxF16Value {
+		return packF16(maxF16Value)
 	} else {
 		return packF16(float32(d))
 	}
@@ -197,8 +197,8 @@ type DPT_9006 float32
 func (d DPT_9006) Pack() []byte {
 	if d <= 0 {
 		return packF16(0)
-	} else if d >= 670760 {
-		return packF16(670760)
+	} else if d >= maxF16Value {
+		return packF16(maxF16Value)
 	} else {
 		return packF16(float32(d))
 	}
@@ -234,8 +234,8 @@ type DPT_9007 float32
 func (d DPT_9007) Pack() []byte {
 	if d <= 0 {
 		return packF16(0)
-	} else if d >= 670760 {
-		return packF16(670760)
+	} else if d >= maxF16Value {
+		return packF16(maxF16Value)
 	} else {
 		return packF16(float32(d))
 	}
@@ -271,8 +271,8 @@ type DPT_9008 float32
 func (d DPT_9008) Pack() []byte {
 	if d <= 0 {
 		return packF16(0)
-	} else if d >= 670760 {
-		return packF16(670760)
+	} else if d >= maxF16Value {
+		return packF16(maxF16Value)
 	} else {
 		return packF16(float32(d))
 	}
@@ -326,10 +326,10 @@ func (d DPT_9009) String() string {
 type DPT_9010 float32
 
 func (d DPT_9010) Pack() []byte {
-	if d <= -670760 {
-		return packF16(-670760)
-	} else if d >= 670760 {
-		return packF16(670760)
+	if d <= -maxF16Value {
+		return packF16(-maxF16Value)
+	} else if d >= maxF16Value {
+		return packF16(maxF16Value)
 	} else {
 		return packF16(float32(d))
 	}
@@ -362,10 +362,10 @@ func (d DPT_9010) String() string {
 type DPT_9011 float32
 
 func (d DPT_9011) Pack() []byte {
-	if d <= -670760 {
-		return packF16(-670760)
-	} else if d >= 670760 {
-		return packF16(670760)
+	if d <= -maxF16Value {
+		return packF16(-maxF16Value)
+	} else if d >= maxF16Value {
+		return packF16(maxF16Value)
 	} else {
 		return packF16(float32(d))
 	}
@@ -398,10 +398,10 @@ func (d DPT_9011) String() string {
 type DPT_9020 float32
 
 func (d DPT_9020) Pack() []byte {
-	if d <= -670760 {
-		return packF16(-670760)
-	} else if d >= 670760 {
-		return packF16(670760)
+	if d <= -maxF16Value {
+		return packF16(-maxF16Value)
+	} else if d >= maxF16Value {
+		return packF16(maxF16Value)
 	} else {
 		return packF16(float32(d))
 	}
@@ -434,10 +434,10 @@ func (d DPT_9020) String() string {
 type DPT_9021 float32
 
 func (d DPT_9021) Pack() []byte {
-	if d <= -670760 {
-		return packF16(-670760)
-	} else if d >= 670760 {
-		return packF16(670760)
+	if d <= -maxF16Value {
+		return packF16(-maxF16Value)
+	} else if d >= maxF16Value {
+		return packF16(maxF16Value)
 	} else {
 		return packF16(float32(d))
 	}
@@ -470,10 +470,10 @@ func (d DPT_9021) String() string {
 type DPT_9022 float32
 
 func (d DPT_9022) Pack() []byte {
-	if d <= -670760 {
-		return packF16(-670760)
-	} else if d >= 670760 {
-		return packF16(670760)
+	if d <= -maxF16Value {
+		return packF16(-maxF16Value)
+	} else if d >= maxF16Value {
+		return packF16(maxF16Value)
 	} else {
 		return packF16(float32(d))
 	}
@@ -506,10 +506,10 @@ func (d DPT_9022) String() string {
 type DPT_9023 float32
 
 func (d DPT_9023) Pack() []byte {
-	if d <= -670760 {
-		return packF16(-670760)
-	} else if d >= 670760 {
-		return packF16(670760)
+	if d <= -maxF16Value {
+		return packF16(-maxF16Value)
+	} else if d >= maxF16Value {
+		return packF16(maxF16Value)
 	} else {
 		return packF16(float32(d))
 	}
@@ -542,10 +542,10 @@ func (d DPT_9023) String() string {
 type DPT_9024 float32
 
 func (d DPT_9024) Pack() []byte {
-	if d <= -670760 {
-		return packF16(-670760)
-	} else if d >= 670760 {
-		return packF16(670760)
+	if d <= -maxF16Value {
+		return packF16(-maxF16Value)
+	} else if d >= maxF16Value {
+		return packF16(maxF16Value)
 	} else {
 		return packF16(float32(d))
 	}
@@ -578,10 +578,10 @@ func (d DPT_9024) String() string {
 type DPT_9025 float32
 
 func (d DPT_9025) Pack() []byte {
-	if d <= -670760 {
-		return packF16(-670760)
-	} else if d >= 670760 {
-		return packF16(670760)
+	if d <= -maxF16Value {
+		return packF16(-maxF16Value)
+	} else if d >= maxF16Value {
+		return packF16(maxF16Value)
 	} else {
 		return packF16(float32(d))
 	}
@@ -614,10 +614,10 @@ func (d DPT_9025) String() string {
 type DPT_9026 float32
 
 func (d DPT_9026) Pack() []byte {
-	if d <= -670760 {
-		return packF16(-670760)
-	} else if d >= 670760 {
-		return packF16(670760)
+	if d <= -maxF16Value {
+		return packF16(-maxF16Value)
+	} else if d >= maxF16Value {
+		return packF16(maxF16Value)
 	} else {
 		return packF16(float32(d))
 	}
@@ -652,8 +652,8 @@ type DPT_9027 float32
 func (d DPT_9027) Pack() []byte {
 	if d <= -459.6 {
 		return packF16(-459.6)
-	} else if d >= 670760 {
-		return packF16(670760)
+	} else if d >= maxF16Value {
+		return packF16(maxF16Value)
 	} else {
 		return packF16(float32(d))
 	}
@@ -688,8 +688,8 @@ type DPT_9028 float32
 func (d DPT_9028) Pack() []byte {
 	if d <= 0 {
 		return packF16(0)
-	} else if d >= 670760 {
-		return packF16(670760)
+	} else if d >= maxF16Value {
+		return packF16(maxF16Value)
 	} else {
 		return packF16(float32(d))
 	}
@@ -724,8 +724,8 @@ type DPT_9029 float32
 func (d DPT_9029) Pack() []byte {
 	if d <= 0 {
 		return packF16(0)
-	} else if d >= 670760 {
-		return packF16(670760)
+	} else if d >= maxF16Value {
+		return packF16(maxF16Value)
 	} else {
 		return packF16(float32(d))
 	}

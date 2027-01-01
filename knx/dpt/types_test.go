@@ -24,16 +24,15 @@ func abs(x float32) float32 {
 }
 
 func get_float_quantization_error(value, resolution float32, mantis int) float32 {
-	// Calculate the exponent for the value given the mantis and value resolution
-	value_m := value / (resolution * float32(mantis))
-	value_exp := math.Ceil(math.Log2(float64(value_m)))
+	// Calculate the exponent for the magnitude of the value given the mantis and value resolution
+	value_m := math.Abs(float64(value)) / (float64(resolution) * float64(mantis))
+	value_exp := math.Ceil(math.Log2(value_m))
+	if value_exp < 0 {
+		value_exp = 0
+	}
 
-	// Calculate the worst quantization error by assuming the
-	// mantis to be off by one
-	q := math.Pow(2, value_exp)
-
-	// Scale back the quantization error with the given resolution
-	return float32(q) / resolution
+	// One step is the worst quantization error: the mantis can be off by one
+	return float32(math.Pow(2, value_exp)) * resolution
 }
 
 // datapointSpec describes a datapoint type as the KNX standard defines it. The
@@ -126,4 +125,11 @@ func datapointOf(t *testing.T, name string, value any) Datapoint {
 
 func datapointNumber(d Datapoint, as reflect.Type) any {
 	return reflect.ValueOf(d).Elem().Convert(as).Interface()
+}
+
+func TestGetFloatQuantizationError(t *testing.T) {
+	// The tolerance is one step of the format, also for negative values.
+	assert.InDelta(t, 0.08, float64(get_float_quantization_error(100, 0.01, 2047)), 1e-6)
+	assert.InDelta(t, 0.08, float64(get_float_quantization_error(-100, 0.01, 2047)), 1e-6)
+	assert.InDelta(t, 0.01, float64(get_float_quantization_error(0, 0.01, 2047)), 1e-6)
 }

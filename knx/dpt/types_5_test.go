@@ -132,3 +132,67 @@ func TestDPT_5006_Pack_LimitsToRange(t *testing.T) {
 
 	assert.Equal(t, []byte{0, 0xFE}, d.Pack())
 }
+
+func TestDPT_5001_Pack(t *testing.T) {
+	tests := []struct {
+		value float32
+		raw   uint8
+	}{
+		{0, 0},
+		{0.1, 0},
+		{0.2, 1},
+		{50.1, 128},
+		{99.9, 255},
+		{100, 255},
+		{101, 255},
+		{float32(math.Inf(-1)), 0},
+		{float32(math.Inf(1)), 255},
+		// Go leaves the integer conversion of NaN to the platform, but the bus needs a fixed value.
+		{float32(math.NaN()), 0},
+	}
+
+	for _, tt := range tests {
+		assert.Equal(t, packU8(tt.raw), DPT_5001(tt.value).Pack(), "value %v", tt.value)
+	}
+}
+
+func TestDPT_5001_RoundTrip(t *testing.T) {
+	for raw := range 256 {
+		var d DPT_5001
+
+		assert.NoError(t, d.Unpack(packU8(uint8(raw))))
+		assert.Equal(t, packU8(uint8(raw)), d.Pack(), "raw value %d", raw)
+	}
+}
+
+func TestDPT_5003_Pack(t *testing.T) {
+	tests := []struct {
+		value float32
+		raw   uint8
+	}{
+		{0, 0},
+		{0.5, 0},
+		{1, 1},
+		{180.1, 128},
+		{359.9, 255},
+		{360, 255},
+		{361, 255},
+		{float32(math.Inf(-1)), 0},
+		{float32(math.Inf(1)), 255},
+		// Go leaves the integer conversion of NaN to the platform, but the bus needs a fixed value.
+		{float32(math.NaN()), 0},
+	}
+
+	for _, tt := range tests {
+		assert.Equal(t, packU8(tt.raw), DPT_5003(tt.value).Pack(), "value %v", tt.value)
+	}
+}
+
+func TestDPT_5003_RoundTrip(t *testing.T) {
+	for raw := range 256 {
+		var d DPT_5003
+
+		assert.NoError(t, d.Unpack(packU8(uint8(raw))))
+		assert.Equal(t, packU8(uint8(raw)), d.Pack(), "raw value %d", raw)
+	}
+}

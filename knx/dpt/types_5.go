@@ -1,17 +1,20 @@
 package dpt
 
-import "fmt"
+import (
+	"fmt"
+	"math"
+)
 
 // DPT_5001 represents DPT 5.001 / Scaling.
 type DPT_5001 float32
 
 func (d DPT_5001) Pack() []byte {
-	if d <= 0 {
+	if math.IsNaN(float64(d)) || d <= 0 {
 		return packU8(0)
 	} else if d >= 100 {
 		return packU8(255)
 	} else {
-		return packU8(uint8(d * 2.55))
+		return packU8(uint8(math.Round(float64(d) * 255 / 100)))
 	}
 }
 
@@ -38,12 +41,12 @@ func (d DPT_5001) String() string {
 type DPT_5003 float32
 
 func (d DPT_5003) Pack() []byte {
-	if d <= 0 {
+	if math.IsNaN(float64(d)) || d <= 0 {
 		return packU8(0)
 	} else if d >= 360 {
 		return packU8(255)
 	} else {
-		return packU8(uint8(d * 255 / 360))
+		return packU8(uint8(math.Round(float64(d) * 255 / 360)))
 	}
 }
 

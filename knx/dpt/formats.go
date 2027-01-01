@@ -94,21 +94,24 @@ func unpackB4(data byte, b0 *bool, b1 *bool, b2 *bool, b3 *bool) error {
 func packF16(f float32) []byte {
 	buffer := []byte{0, 0, 0}
 
-	if f > 670760.96 {
-		f = 670760.96
+	if math.IsNaN(float64(f)) {
+		return buffer
+	}
+
+	if f > maxF16Value {
+		f = maxF16Value
 	} else if f < -671088.64 {
 		f = -671088.64
 	}
 
-	signedMantissa := int(f * 100)
+	scaled := float64(f) * 100
 	exp := 0
+	signedMantissa := math.Round(scaled)
 
 	for signedMantissa > 2047 || signedMantissa < -2048 {
-		signedMantissa /= 2
 		exp++
+		signedMantissa = math.Round(scaled / float64(uint(1)<<exp))
 	}
-
-	buffer[1] |= uint8(exp&15) << 3
 
 	if signedMantissa < 0 {
 		signedMantissa += 2048
@@ -117,6 +120,7 @@ func packF16(f float32) []byte {
 
 	mantissa := uint(signedMantissa)
 
+	buffer[1] |= uint8(exp&15) << 3
 	buffer[1] |= uint8(mantissa>>8) & 7
 	buffer[2] |= uint8(mantissa)
 
