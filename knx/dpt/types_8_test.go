@@ -13,14 +13,14 @@ import (
 	"strings"
 )
 
-// nearestStep is a value between two steps and the raw value of the nearest one.
-// No value lies halfway, because the rounding of a half is not specified.
-type nearestStep struct {
+// packedValue is a value and the raw value Pack sends for it. No value lies
+// halfway between two steps, because the rounding of a half is not specified.
+type packedValue struct {
 	value float32
 	raw   int16
 }
 
-var nearestHundredths = []nearestStep{
+var nearestHundredths = []packedValue{
 	{-327.676, -32768},
 	{-1.006, -101},
 	{-1.004, -100},
@@ -32,7 +32,21 @@ var nearestHundredths = []nearestStep{
 	{327.656, 32766},
 }
 
-func checkNearestStep(t *testing.T, name string, tests []nearestStep) {
+func hundredthsOutOfRange(highest int16) []packedValue {
+	return []packedValue{
+		{float32(math.Inf(-1)), -32768},
+		{-1e10, -32768},
+		{-400, -32768},
+		{-327.69, -32768},
+		{327.68, highest},
+		{400, highest},
+		{1e10, highest},
+		{float32(math.Inf(1)), highest},
+		{float32(math.NaN()), 0},
+	}
+}
+
+func checkPack(t *testing.T, name string, tests []packedValue) {
 	t.Helper()
 
 	for _, tt := range tests {
@@ -120,7 +134,11 @@ func TestDPT_8003_Unpack(t *testing.T) {
 }
 
 func TestDPT_8003_Pack(t *testing.T) {
-	checkNearestStep(t, "8.003", nearestHundredths)
+	checkPack(t, "8.003", nearestHundredths)
+}
+
+func TestDPT_8003_Pack_LimitsToRange(t *testing.T) {
+	checkPack(t, "8.003", hundredthsOutOfRange(32767))
 }
 
 // Test that every raw value of DPT 8.004 is unpacked and packed back unchanged
@@ -136,7 +154,7 @@ func TestDPT_8004_Unpack(t *testing.T) {
 }
 
 func TestDPT_8004_Pack(t *testing.T) {
-	checkNearestStep(t, "8.004", []nearestStep{
+	checkPack(t, "8.004", []packedValue{
 		{-3276.76, -32768},
 		{-1.06, -11},
 		{-1.04, -10},
@@ -146,6 +164,20 @@ func TestDPT_8004_Pack(t *testing.T) {
 		{1.04, 10},
 		{1.06, 11},
 		{3276.56, 32766},
+	})
+}
+
+func TestDPT_8004_Pack_LimitsToRange(t *testing.T) {
+	checkPack(t, "8.004", []packedValue{
+		{float32(math.Inf(-1)), -32768},
+		{-1e10, -32768},
+		{-4000, -32768},
+		{-3276.9, -32768},
+		{3276.8, 32767},
+		{4000, 32767},
+		{1e10, 32767},
+		{float32(math.Inf(1)), 32767},
+		{float32(math.NaN()), 0},
 	})
 }
 
@@ -225,7 +257,33 @@ func TestDPT_8010_Unpack(t *testing.T) {
 }
 
 func TestDPT_8010_Pack(t *testing.T) {
-	checkNearestStep(t, "8.010", nearestHundredths)
+	checkPack(t, "8.010", nearestHundredths)
+}
+
+func TestDPT_8010_Pack_LimitsToRange(t *testing.T) {
+	checkPack(t, "8.010", hundredthsOutOfRange(32766))
+}
+
+// The KNX standard reserves the raw value 7FFF of DPT 8.010 for invalid data, so
+// only the value Unpack returns for it may be sent as 7FFF.
+func TestDPT_8010_Pack_InvalidData(t *testing.T) {
+	checkPack(t, "8.010", []packedValue{
+		{327.666, 32766},
+		{math.Nextafter32(327.67, 0), 32766},
+		{327.67, 32767},
+		{math.Nextafter32(327.67, 400), 32766},
+		{327.674, 32766},
+	})
+}
+
+func TestDPT_8010_Unpack_InvalidData(t *testing.T) {
+	var value DPT_8010
+	if err := value.Unpack([]byte{0, 0x7F, 0xFF}); err != nil {
+		t.Fatalf("Unpack of raw value 7FFF = %v", err)
+	}
+	if got, want := float32(value), float32(327.67); got != want {
+		t.Errorf("Unpack of raw value 7FFF gives %v, want %v", got, want)
+	}
 }
 
 // Test DPT 8.011 (°) with values within range

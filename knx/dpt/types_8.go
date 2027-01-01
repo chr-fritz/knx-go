@@ -46,16 +46,24 @@ func (d DPT_8002) String() string {
 	return fmt.Sprintf("%d ms", int16(d))
 }
 
-// packStepsV16 encodes a value as the nearest number of steps.
-func packStepsV16(value float32, stepsPerUnit float64) []byte {
-	return packV16(int16(math.Round(float64(value) * stepsPerUnit)))
+// packStepsV16 encodes a value as the nearest number of steps, limited to the range from
+// math.MinInt16 to highest.
+func packStepsV16(value float32, stepsPerUnit, highest float64) []byte {
+	steps := math.Round(float64(value) * stepsPerUnit)
+
+	// NaN passes through min and max, and its conversion to an integer depends on the platform.
+	if math.IsNaN(steps) {
+		return packV16(0)
+	}
+
+	return packV16(int16(min(max(steps, math.MinInt16), highest)))
 }
 
 // DPT_8003 represents DPT 8.003 / delta time in seconds, in steps of 10 ms (range -327.68 s ... 327.67 s)
 type DPT_8003 float32
 
 func (d DPT_8003) Pack() []byte {
-	return packStepsV16(float32(d), 100)
+	return packStepsV16(float32(d), 100, math.MaxInt16)
 }
 
 func (d *DPT_8003) Unpack(data []byte) error {
@@ -82,7 +90,7 @@ func (d DPT_8003) String() string {
 type DPT_8004 float32
 
 func (d DPT_8004) Pack() []byte {
-	return packStepsV16(float32(d), 10)
+	return packStepsV16(float32(d), 10, math.MaxInt16)
 }
 
 func (d *DPT_8004) Unpack(data []byte) error {
@@ -162,11 +170,17 @@ func (d DPT_8007) String() string {
 	return fmt.Sprintf("%d h", int16(d))
 }
 
-// DPT_8010 represents DPT 8.010 / percentage difference
+// DPT_8010 represents DPT 8.010 / percentage difference, in steps of 0.01 % (range -327.68 % ... 327.66 %).
+// The value 327.67 denotes invalid data.
 type DPT_8010 float32
 
 func (d DPT_8010) Pack() []byte {
-	return packStepsV16(float32(d), 100)
+	// The KNX standard reserves 7FFF for invalid data, which must stay invalid when it is sent again.
+	if d == 327.67 {
+		return packV16(math.MaxInt16)
+	}
+
+	return packStepsV16(float32(d), 100, math.MaxInt16-1)
 }
 
 func (d *DPT_8010) Unpack(data []byte) error {
