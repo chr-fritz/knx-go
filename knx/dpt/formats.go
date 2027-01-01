@@ -91,36 +91,28 @@ func unpackB4(data byte, b0 *bool, b1 *bool, b2 *bool, b3 *bool) error {
 	return nil
 }
 
+// packF16 encodes a value as the nearest step of the format, limited to the range from
+// minF16Value to maxF16Value.
 func packF16(f float32) []byte {
-	buffer := []byte{0, 0, 0}
-
-	if f > 670760.96 {
-		f = 670760.96
-	} else if f < -671088.64 {
-		f = -671088.64
+	// NaN passes through min and max, and its conversion to an integer depends on the platform.
+	if math.IsNaN(float64(f)) {
+		return packU16(0)
 	}
 
-	signedMantissa := int(f * 100)
+	hundredths := min(max(float64(f), minF16Value), maxF16Value) * 100
+	mantissa := math.Round(hundredths)
 	exp := 0
 
-	for signedMantissa > 2047 || signedMantissa < -2048 {
-		signedMantissa /= 2
+	for mantissa < -2048 || mantissa > 2047 {
 		exp++
+		// Rounding the rounded mantissa again could miss the nearest step.
+		mantissa = math.Round(math.Ldexp(hundredths, -exp))
 	}
 
-	buffer[1] |= uint8(exp&15) << 3
+	// The sign is bit 15 of the two's complement as well as of the format.
+	signAndMantissa := uint16(int16(mantissa)) & 0x87FF
 
-	if signedMantissa < 0 {
-		signedMantissa += 2048
-		buffer[1] |= 1 << 7
-	}
-
-	mantissa := uint(signedMantissa)
-
-	buffer[1] |= uint8(mantissa>>8) & 7
-	buffer[2] |= uint8(mantissa)
-
-	return buffer
+	return packU16(signAndMantissa | uint16(exp)<<11)
 }
 
 func unpackF16(data []byte, f *float32) error {
