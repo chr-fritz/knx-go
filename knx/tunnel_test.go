@@ -984,3 +984,15 @@ func TestTunnelConn_handleTunnelRes(t *testing.T) {
 		})
 	})
 }
+
+func TestTunnel_reconnectsAfterUnrequestedDisconnectResponse(t *testing.T) {
+	gw := startUDPGateway(t, twoConnections())
+	conn := openTunnel(t, gw, quietConfig(nil))
+	gw.awaitConnection(t, firstChannel)
+
+	gw.send(t, &knxnet.DiscRes{Channel: firstChannel})
+	gw.awaitConnection(t, secondChannel)
+
+	gw.send(t, groupIndication(secondChannel, 0))
+	receive(t, conn.Inbound())
+}

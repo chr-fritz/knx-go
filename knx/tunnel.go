@@ -553,7 +553,8 @@ func (conn *Tunnel) process() error {
 }
 
 // serve serves the tunnel connection. It can sustain certain failures. This method will try to
-// reconnect in case of a heartbeat failure or disconnect.
+// reconnect in case of a heartbeat failure, a disconnect request or an unrequested disconnect
+// response.
 func (conn *Tunnel) serve() {
 	conn.logger().Debug("tunnel worker started")
 	// Close waits for the last message of this worker too. The socket may still log afterwards.
@@ -574,7 +575,9 @@ func (conn *Tunnel) serve() {
 		logger.Warn("connection lost", "reason", err)
 
 		// Check if we can try again.
-		if err == errDisconnected || err == errHeartbeatFailed {
+		if errors.Is(err, errDisconnected) ||
+			errors.Is(err, errUnrequestedDisc) ||
+			errors.Is(err, errHeartbeatFailed) {
 			logger.Info("reconnecting")
 
 			reconnErr := conn.requestConn()

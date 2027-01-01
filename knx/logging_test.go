@@ -437,21 +437,33 @@ func groupIndication(channel, sequence uint8) *knxnet.TunnelReq {
 }
 
 func TestTunnel_logsDisconnectAndReconnect(t *testing.T) {
-	rec := newLogRecorder()
-	gw := startUDPGateway(t, twoConnections())
-	openTunnel(t, gw, quietConfig(rec.logger()))
+	tests := []struct {
+		name    string
+		message knxnet.ServicePackable
+		reason  string
+	}{
+		{"disconnect request", &knxnet.DiscReq{Channel: firstChannel}, errDisconnected.Error()},
+		{"unrequested disconnect response", &knxnet.DiscRes{Channel: firstChannel}, errUnrequestedDisc.Error()},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := newLogRecorder()
+			gw := startUDPGateway(t, twoConnections())
+			openTunnel(t, gw, quietConfig(rec.logger()))
 
-	gw.send(t, &knxnet.DiscReq{Channel: firstChannel})
-	messages := aboveDebug(rec.await(t, reconnected))
+			gw.send(t, tt.message)
+			messages := aboveDebug(rec.await(t, reconnected))
 
-	assertLevels(t, messages, slog.LevelWarn, slog.LevelInfo, slog.LevelInfo)
-	lost, reconnecting, restored := messages[0], messages[1], messages[2]
-	lost.assertReason(t, "")
-	lost.assertField(t, "channel", firstChannel)
-	reconnecting.assertField(t, "channel", firstChannel)
-	restored.assertField(t, "channel", secondChannel)
-	for _, message := range messages {
-		message.assertField(t, "server", gw.addr)
+			assertLevels(t, messages, slog.LevelWarn, slog.LevelInfo, slog.LevelInfo)
+			lost, reconnecting, restored := messages[0], messages[1], messages[2]
+			lost.assertReason(t, tt.reason)
+			lost.assertField(t, "channel", firstChannel)
+			reconnecting.assertField(t, "channel", firstChannel)
+			restored.assertField(t, "channel", secondChannel)
+			for _, message := range messages {
+				message.assertField(t, "server", gw.addr)
+			}
+		})
 	}
 }
 
@@ -617,24 +629,6 @@ func TestTunnelClose_logsOnlyDebug(t *testing.T) {
 	assertLevels(t, aboveDebug(records))
 	for _, record := range records {
 		record.assertField(t, "server", gw.addr)
-	}
-}
-
-func TestTunnel_warnsAboutUnrequestedDisconnectResponse(t *testing.T) {
-	rec := newLogRecorder()
-	gw := startUDPGateway(t, twoConnections())
-	conn := openTunnel(t, gw, quietConfig(rec.logger()))
-
-	gw.send(t, &knxnet.DiscRes{Channel: firstChannel})
-	awaitClosed(t, conn.Inbound())
-
-	messages := aboveDebug(rec.records(t))
-	assertLevels(t, messages, slog.LevelWarn)
-	messages[0].assertReason(t, "")
-	messages[0].assertField(t, "server", gw.addr)
-	messages[0].assertField(t, "channel", firstChannel)
-	if connections := len(gw.connected); connections != 1 {
-		t.Errorf("expected no reconnect, got %d connections", connections)
 	}
 }
 
