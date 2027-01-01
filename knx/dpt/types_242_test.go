@@ -79,3 +79,14 @@ func TestDPT_242600_Pack_ValidBits(t *testing.T) {
 		})
 	}
 }
+
+func TestDPT_242600_Unpack_InvalidLength(t *testing.T) {
+	preset := DPT_242600{X: 0x1234, Y: 0x5678, YBrightness: 0x9A, ColorValid: true}
+	for _, length := range []int{0, 1, 6, 8} {
+		t.Run(fmt.Sprintf("%d bytes", length), func(t *testing.T) {
+			got := preset
+			assert.ErrorIs(t, got.Unpack(make([]byte, length)), ErrInvalidLength)
+			assert.Equal(t, preset, got)
+		})
+	}
+}
