@@ -1,3 +1,6 @@
+// Copyright 2017 Ole Krüger.
+// Licensed under the MIT license which can be found in the LICENSE file.
+
 package dpt
 
 import "testing"

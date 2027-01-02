@@ -1,3 +1,4 @@
+// Copyright 2019 stffabi.
 // Licensed under the MIT license which can be found in the LICENSE file.
 
 package knxnet

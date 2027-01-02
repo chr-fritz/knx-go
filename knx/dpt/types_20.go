@@ -1,3 +1,6 @@
+// Copyright 2022 Dominik Dumont.
+// Licensed under the MIT license which can be found in the LICENSE file.
+
 package dpt
 
 // The texts are verbatim from the KNX master data version 340, including its typos.
